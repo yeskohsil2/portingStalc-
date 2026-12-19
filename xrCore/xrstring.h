@@ -1,6 +1,9 @@
 #ifndef xrstringH
 #define xrstringH
 #pragma once
+#ifdef XR_PORTABLE_CORE
+#include "xrstring_portable.h"
+#else
 
 #pragma pack(push, 4)
 //////////////////////////////////////////////////////////////////////////
@@ -233,5 +236,6 @@ IC void xr_strlwr(shared_str& src)
 }
 
 #pragma pack(pop)
+#endif // XR_PORTABLE_CORE
 
 #endif

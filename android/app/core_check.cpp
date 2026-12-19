@@ -76,13 +76,40 @@ static bool check_memory()
     return ok && !copy;
 }
 
+#include "../../xrCore/xrstring.h"
+
+static bool check_strings() noexcept
+{
+    static_assert(sizeof(shared_str) == sizeof(void*));
+    try {
+        shared_str missing;
+        shared_str empty("");
+        if (!!missing || !empty || empty.size() || missing == empty)
+            return false;
+        shared_str text("Зона");
+        shared_str copy = text;
+        text = nullptr;
+        if (copy != shared_str("Зона") || copy.size() != std::strlen("Зона"))
+            return false;
+        copy = *copy;
+        shared_str a("3adc545b4ca357d1"), b("b69301f079ac27c3");
+        if (a._get()->dwCRC != b._get()->dwCRC || a == b || a != shared_str(*a))
+            return false;
+        shared_str id;
+        id.sprintf("quest_%u", 42u);
+        return id == shared_str("quest_42") && id != shared_str("Quest_42");
+    } catch (...) {
+        return false;
+    }
+}
+
 namespace {
 thread_local unsigned received = 0;
 thread_local bool valid = false;
 
 void capture(const char* text)
 {
-    const char* expected[] = {"xrCore 0.4", "Log 100%", "ARM64"};
+    const char* expected[] = {"xrCore 0.5", "Log 100%", "ARM64"};
     valid = valid && received < 3 && std::strcmp(text, expected[received]) == 0;
     ++received;
 }
@@ -92,11 +119,13 @@ int checkCoreStatus(std::FILE* file)
     int result = check_crc() ? 1 : 0;
     if (check_memory())
         result |= 16;
+    if (check_strings())
+        result |= 32;
     received = 0;
     valid = true;
     xrSetLogStream(file);
     SetLogCB(capture);
-    Log("xrCore", "0.4");
+    Log("xrCore", "0.5");
     const bool first = xrLastLogSucceeded();
     Msg("Log %d%%\nARM64", 100);
     xrSetLogStream(nullptr);
@@ -106,7 +135,7 @@ int checkCoreStatus(std::FILE* file)
     if (valid && received == 3)
         result |= 4;
     if (file) {
-        constexpr char expected[] = "xrCore 0.4\nLog 100%\nARM64\n";
+        constexpr char expected[] = "xrCore 0.5\nLog 100%\nARM64\n";
         char actual[sizeof(expected)]{};
         const bool matches = !std::ferror(file) && std::fseek(file, 0, SEEK_SET) == 0
             && std::fread(actual, 1, sizeof(actual), file) == sizeof(expected) - 1
@@ -140,9 +169,9 @@ Java_org_xray_corecheck_MainActivity_checkCore(JNIEnv* env, jclass, jstring path
 
 int main()
 {
-    if (checkCoreStatus(nullptr) != 23)
+    if (checkCoreStatus(nullptr) != 55)
         return 6;
-    if (checkCoreStatus(std::tmpfile()) != 31)
+    if (checkCoreStatus(std::tmpfile()) != 63)
         return 1;
     Log(nullptr);
     if (xrLastLogSucceeded())
@@ -167,7 +196,7 @@ int main()
     for (int i = 0; i < 4; ++i)
         workers.emplace_back([] {
             for (int j = 0; j < 100; ++j) {
-                if (!check_memory())
+                if (!check_memory() || !check_strings())
                     memoryOk = false;
                 Log("worker", 42);
             }

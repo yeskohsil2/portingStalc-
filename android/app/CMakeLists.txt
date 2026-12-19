@@ -3,7 +3,7 @@ project(XRayCoreCheck LANGUAGES CXX)
 if(NOT ANDROID OR NOT ANDROID_ABI STREQUAL "arm64-v8a")
     message(FATAL_ERROR "Android arm64-v8a required")
 endif()
-add_library(xrcore_check SHARED core_check.cpp ../../xrCore/crc32.cpp ../../xrCore/log_portable.cpp ../../xrCore/xrMemory_portable.cpp)
+add_library(xrcore_check SHARED core_check.cpp ../../xrCore/crc32.cpp ../../xrCore/log_portable.cpp ../../xrCore/xrMemory_portable.cpp ../../xrCore/xrstring_portable.cpp)
 target_compile_definitions(xrcore_check PRIVATE XR_PORTABLE_CORE=1)
 set_target_properties(xrcore_check PROPERTIES CXX_STANDARD 17 CXX_STANDARD_REQUIRED YES CXX_EXTENSIONS NO)
 target_compile_options(xrcore_check PRIVATE -Wall -Wextra -Werror -fvisibility=hidden

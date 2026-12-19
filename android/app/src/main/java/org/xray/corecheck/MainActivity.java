@@ -3,7 +3,12 @@ package org.xray.corecheck;
 import android.app.Activity;
 import android.os.Bundle;
 import android.view.Gravity;
+import android.view.Choreographer;
+import android.widget.Button;
+import android.widget.LinearLayout;
+import android.widget.ProgressBar;
 import android.widget.ScrollView;
+import java.util.Locale;
 import android.widget.TextView;
 
 import java.io.File;
@@ -12,13 +17,68 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 
 public final class MainActivity extends Activity {
+    private Button run;
+    private TextView timing;
+    private ProgressBar bar;
+    private Choreographer.FrameCallback probe;
+
+    private void startProbe() {
+        if (probe != null) return;
+        run.setEnabled(false);
+        timing.setText("Проверка частоты обновлений");
+        bar.setProgress(0);
+        probe = new Choreographer.FrameCallback() {
+            private final FramePacer pacer = new FramePacer();
+            private int frames;
+            private long start;
+            private long last;
+            private long longest;
+
+            @Override
+            public void doFrame(long now) {
+                if (probe != this) return;
+                if (pacer.shouldDraw(now)) {
+                    if (frames == 0) start = now;
+                    else longest = Math.max(longest, now - last);
+                    last = now;
+                    ++frames;
+                    long elapsed = now - start;
+                    bar.setProgress((int) Math.min(3000L, elapsed / 1_000_000L));
+                    if (elapsed >= 3_000_000_000L) {
+                        timing.setText(String.format(Locale.getDefault(),
+                                "%.1f обновл./с · макс. интервал %.1f мс",
+                                (frames - 1) * 1.0e9 / elapsed, longest / 1.0e6));
+                        probe = null;
+                        run.setEnabled(true);
+                        return;
+                    }
+                }
+                Choreographer.getInstance().postFrameCallback(this);
+            }
+        };
+        Choreographer.getInstance().postFrameCallback(probe);
+    }
+
+    @Override
+    protected void onPause() {
+        if (probe != null) {
+            Choreographer.getInstance().removeFrameCallback(probe);
+            probe = null;
+            run.setEnabled(true);
+            timing.setText("Проверка остановлена");
+            bar.setProgress(0);
+        }
+        super.onPause();
+    }
+
     private static native int checkCore(String path);
 
     private static String report(File file) {
         int status = checkCore(file.getAbsolutePath());
         if (status < 0) return "xrCore · JNI ERROR";
-        String checks = "xrCore 0.4 · ARM64 PASS\nCRC32 " + ((status & 1) != 0 ? "PASS" : "FAIL")
+        String checks = "xrCore 0.5 · ARM64 PASS\nCRC32 " + ((status & 1) != 0 ? "PASS" : "FAIL")
                 + "\nxrMemory " + ((status & 16) != 0 ? "PASS" : "FAIL")
+                + "\nshared_str " + ((status & 32) != 0 ? "PASS" : "FAIL")
                 + "\nFile log " + ((status & 10) == 10 ? "PASS" : "FAIL")
                 + "\nCallback " + ((status & 4) != 0 ? "PASS" : "FAIL");
         if ((status & 10) != 10)
@@ -40,7 +100,25 @@ public final class MainActivity extends Activity {
         result.setGravity(Gravity.CENTER);
         result.setTextSize(20);
         result.setTextIsSelectable(true);
-        scroll.addView(result);
+        LinearLayout column = new LinearLayout(this);
+        column.setOrientation(LinearLayout.VERTICAL);
+        column.setGravity(Gravity.CENTER);
+        int pad = Math.round(20 * getResources().getDisplayMetrics().density);
+        column.setPadding(pad, 2 * pad, pad, 2 * pad);
+        column.addView(result);
+        run = new Button(this);
+        run.setText("Тест 30 FPS · 3 с");
+        run.setOnClickListener(view -> startProbe());
+        column.addView(run);
+        bar = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+        bar.setMax(3000);
+        column.addView(bar, LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT);
+        timing = new TextView(this);
+        timing.setGravity(Gravity.CENTER);
+        timing.setText("Проверка интервалов интерфейса");
+        column.addView(timing);
+        scroll.addView(column);
         setContentView(scroll);
         try {
             System.loadLibrary("xrcore_check");
