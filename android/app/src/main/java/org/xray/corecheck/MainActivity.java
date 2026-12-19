@@ -52,7 +52,7 @@ public final class MainActivity extends Activity {
         timing.setText("Проверка частоты обновлений");
         bar.setProgress(0);
         probe = new Choreographer.FrameCallback() {
-            private final FramePacer pacer = new FramePacer();
+            private final FramePacer pacer = new FramePacer(getSharedPreferences("video", MODE_PRIVATE).getInt("fps", 60));
             private int frames;
             private long start;
             private long last;
@@ -101,7 +101,7 @@ public final class MainActivity extends Activity {
     private static String report(File file) {
         int status = checkCore(file.getAbsolutePath());
         if (status < 0) return "xrCore · JNI ERROR";
-        String checks = "xrCore 0.10 · ARM64 PASS\nCRC32 " + ((status & 1) != 0 ? "PASS" : "FAIL")
+        String checks = "xrCore 0.11 · ARM64 PASS\nCRC32 " + ((status & 1) != 0 ? "PASS" : "FAIL")
                 + "\nxrMemory " + ((status & 16) != 0 ? "PASS" : "FAIL")
                 + "\nshared_str " + ((status & 32) != 0 ? "PASS" : "FAIL")
                 + "\nThreads + timer " + ((status & 64) != 0 ? "PASS" : "FAIL")
@@ -133,15 +133,41 @@ public final class MainActivity extends Activity {
         column.setGravity(Gravity.CENTER);
         int pad = Math.round(20 * getResources().getDisplayMetrics().density);
         column.setPadding(pad, 2 * pad, pad, 2 * pad);
+        android.content.SharedPreferences options = getSharedPreferences("video", MODE_PRIVATE);
+        Button fps = new Button(this);
+        fps.setText("Лимит " + options.getInt("fps", 60) + " FPS");
+        fps.setOnClickListener(v -> {
+            int next = options.getInt("fps", 60) == 60 ? 30 : 60;
+            options.edit().putInt("fps", next).apply();
+            fps.setText("Лимит " + next + " FPS");
+            run.setText("Тест " + next + " FPS · 3 с");
+        });
+        Button resolution = new Button(this);
+        String[] modes = {"720p", "540p", "Экран"};
+        resolution.setText("Разрешение · " + modes[options.getInt("mode", 0)]);
+        resolution.setOnClickListener(v -> {
+            int next = (options.getInt("mode", 0) + 1) % modes.length;
+            options.edit().putInt("mode", next).apply();
+            resolution.setText("Разрешение · " + modes[next]);
+        });
         Button play = new Button(this);
         play.setText("Войти на блокпост · 3D");
         play.setOnClickListener(v -> startActivity(new android.content.Intent(this, LevelActivity.class)));
         column.addView(play);
+        Button valley = new Button(this);
+        valley.setText("Долина · свободный полёт");
+        valley.setOnClickListener(v -> startActivity(new android.content.Intent(this, LevelActivity.class)
+                .putExtra("valley", true)));
+        column.addView(valley);
+        LinearLayout settings = new LinearLayout(this);
+        settings.addView(fps, new LinearLayout.LayoutParams(0, -2, 1));
+        settings.addView(resolution, new LinearLayout.LayoutParams(0, -2, 1));
+        column.addView(settings);
         music = new IntroMusic(this, column);
         column.addView(result);
         folder = new GameFolder(this, column);
         run = new Button(this);
-        run.setText("Тест 30 FPS · 3 с");
+        run.setText("Тест " + options.getInt("fps", 60) + " FPS · 3 с");
         run.setOnClickListener(view -> startProbe());
         column.addView(run);
         bar = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);

@@ -453,9 +453,9 @@ Report check(int fd, Catalog* catalog, int source)
 }
 }
 
-Bytes load(int fd, const Entry& e)
+Bytes load(int fd, const Entry& e, u32 maxBytes)
 {
-    if (e.real > maxSample || e.stored > e.real) throw limit;
+    if (e.real > maxBytes || e.stored > e.real) throw limit;
     Bytes file(e.stored);
     readAt(fd, e.offset, file.data(), e.stored);
     if (e.real != e.stored) file = unpack(file, e.real);

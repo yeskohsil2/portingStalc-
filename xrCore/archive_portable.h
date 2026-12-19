@@ -18,5 +18,5 @@ struct Entry {
 };
 using Catalog = std::unordered_map<std::string, Entry>;
 Report inspect(int fd, Catalog* catalog = nullptr, int source = -1) noexcept;
-std::vector<std::uint8_t> load(int fd, const Entry& entry);
+std::vector<std::uint8_t> load(int fd, const Entry& entry, std::uint32_t maxBytes = 4u*1024*1024);
 }

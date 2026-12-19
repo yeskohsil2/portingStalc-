@@ -19,7 +19,7 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
-      - name: Test 30 FPS scheduling at 60, 90 and 120 Hz
+      - name: Test 30 and 60 FPS scheduling at 60, 90 and 120 Hz
         run: |
           javac -d /tmp/pacertest android/app/src/main/java/org/xray/corecheck/FramePacer.java android/app/src/test/java/org/xray/corecheck/PacerTest.java
           java -cp /tmp/pacertest org.xray.corecheck.PacerTest

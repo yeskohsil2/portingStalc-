@@ -143,7 +143,7 @@ thread_local bool valid = false;
 
 void capture(const char* text)
 {
-    const char* expected[] = {"xrCore 0.10", "Log 100%", "ARM64"};
+    const char* expected[] = {"xrCore 0.11", "Log 100%", "ARM64"};
     valid = valid && received < 3 && std::strcmp(text, expected[received]) == 0;
     ++received;
 }
@@ -161,7 +161,7 @@ int checkCoreStatus(std::FILE* file)
     valid = true;
     xrSetLogStream(file);
     SetLogCB(capture);
-    Log("xrCore", "0.10");
+    Log("xrCore", "0.11");
     const bool first = xrLastLogSucceeded();
     Msg("Log %d%%\nARM64", 100);
     xrSetLogStream(nullptr);
@@ -171,7 +171,7 @@ int checkCoreStatus(std::FILE* file)
     if (valid && received == 3)
         result |= 4;
     if (file) {
-        constexpr char expected[] = "xrCore 0.10\nLog 100%\nARM64\n";
+        constexpr char expected[] = "xrCore 0.11\nLog 100%\nARM64\n";
         char actual[sizeof(expected)]{};
         const bool matches = !std::ferror(file) && std::fseek(file, 0, SEEK_SET) == 0
             && std::fread(actual, 1, sizeof(actual), file) == sizeof(expected) - 1
@@ -285,6 +285,24 @@ Java_org_xray_corecheck_GameFolder_readEntry(JNIEnv* env, jclass, jint fd, jbyte
         if (n) env->SetByteArrayRegion(result, 0, n, reinterpret_cast<const jbyte*>(data.data()));
         return env->ExceptionCheck() ? nullptr : result;
     } catch (...) { return nullptr; }
+}
+
+extern "C" JNIEXPORT jboolean JNICALL
+Java_org_xray_corecheck_GameFolder_copyCollision(JNIEnv* env,jclass,jint fd,jint output,jbyteArray path)
+{
+    try {
+        const auto* entry=lookup(env,path);
+        if(!entry || entry->real<36) return JNI_FALSE;
+        auto data=xrdb::load(fd,*entry,56u*1024*1024);
+        size_t pos=0;
+        while(pos<data.size()){
+            ssize_t n=write(output,data.data()+pos,data.size()-pos);
+            if(n<0 && errno==EINTR)continue;
+            if(n<=0)return JNI_FALSE;
+            pos+=static_cast<size_t>(n);
+        }
+        return JNI_TRUE;
+    } catch(...) { return JNI_FALSE; }
 }
 
 extern "C" JNIEXPORT jintArray JNICALL

@@ -1,4 +1,5 @@
 #include <GLES3/gl3.h>
+#include "cform.h"
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -10,7 +11,7 @@
 #endif
 
 namespace {
-struct V { float x,y,z; };
+using V = collision::Point;
 struct Vertex { V point, color; };
 struct Wall { float x,z,w,d; };
 constexpr float pi = 3.14159265f;
@@ -24,12 +25,12 @@ uniform float aspect;
 out vec3 tint;
 out vec3 world;
 void main(){
-    vec3 v=position-eye;
+    vec3 v=color.r<0. ? position : position-eye;
     vec3 up=cross(forward,rightAxis);
     float z=dot(v,forward);
     gl_Position=vec4(1.58*dot(v,rightAxis)/aspect,1.58*dot(v,up),1.001*z-0.16,z);
     tint=color;
-    world=position;
+    world=color.r<0. ? position+eye : position;
 })";
 constexpr const char* fs = R"(#version 300 es
 precision highp float;
@@ -37,6 +38,7 @@ in vec3 tint;
 in vec3 world;
 uniform vec3 eye;
 uniform float time;
+uniform bool flight;
 out vec4 pixel;
 float hash(vec2 p){
     vec3 a=fract(p.xyx*vec3(.1031,.1030,.0973));
@@ -67,7 +69,7 @@ void main(){
         vec2 uv=world.xz+world.y*vec2(.37,.91);
         float grain=noise(uv*2.)*.18+noise(uv*.27)*.28;
         c=tint*(.77+grain);
-        if(world.y<.005 && world.y>-.01) {
+        if(!flight && world.y<.005 && world.y>-.01) {
             float x=abs(world.x);
             float road=smoothstep(2.45,3.,x+grain-.23);
             c=mix(vec3(.33,.305,.255),vec3(.31,.325,.17),road)*(.52+grain*2.);
@@ -77,7 +79,7 @@ void main(){
             c*=1.-.42*(1.-smoothstep(.1,1.,length((world.xz-vec2(-6.8,10.))/vec2(6.,5.))));
         }
         if(tint.r>1.5) c=vec3(1.,.32,.035)*(.9+.38*sin(time*4.));
-        c=mix(c,fog,1.-exp(-.00076*d*d));
+        c=mix(c,fog,1.-exp(-(flight?.00018:.00076)*d*d));
     }
     vec2 p=gl_FragCoord.xy;
     c+=(hash(p)-.5)*.028;
@@ -113,7 +115,6 @@ struct Scene {
         V iron{.29f,.235f,.19f},dark{.12f,.14f,.13f},stone{.53f,.5f,.405f};
         V rust{.57f,.23f,.105f},light{2.8f,.5f,.1f};
         mesh.reserve(140000);
-        box(0,0,0,150,150,150,{-1,0,0});
         quad({-90,0,-90},{90,0,-90},{90,0,90},{-90,0,90},stone);
         for(int i=0;i<90;i++){
             float a=i*2*pi/90,b=(i+1)*2*pi/90;
@@ -194,6 +195,55 @@ struct Scene {
         box(0,4.3f,26,.06f,4.8f,.06f,dark);
         box(0,6.75f,26,.22f,.22f,.22f,light);
     }
+    struct Batch { float x,z,radius; GLint start; GLsizei count; };
+    std::vector<Batch> batches;
+    float altitude=1.68f;
+    bool flight=false;
+    GLsizei count=0;
+    void loadMap(const char* path) {
+        collision::Model data(path);
+        flight=true;
+        const auto& h=data.header;
+        x=(h.low.x+h.high.x)*.5f;
+        z=(h.low.z+h.high.z)*.5f-22;
+        altitude=(h.low.y+h.high.y)*.5f+4;
+        auto key=[&](const collision::Face& f){
+            const V a=data.vertices[f.a],b=data.vertices[f.b],c=data.vertices[f.c];
+            return std::make_pair(int(std::floor((a.x+b.x+c.x)/144.f)),
+                                  int(std::floor((a.z+b.z+c.z)/144.f)));
+        };
+        std::sort(data.faces.begin(),data.faces.end(),[&](const auto& a,const auto& b){
+            return key(a)<key(b);
+        });
+        mesh.reserve(data.faces.size()*3+36);
+        std::pair<int,int> previous{};
+        for(const auto& f:data.faces) {
+            auto cell=key(f);
+            if(batches.empty() || cell!=previous){
+                batches.push_back({cell.first*48.f+24,cell.second*48.f+24,0,
+                                   static_cast<GLint>(mesh.size()),0});
+                previous=cell;
+            }
+            const V a=data.vertices[f.a],b=data.vertices[f.b],c=data.vertices[f.c];
+            auto& batch=batches.back();
+            for(auto p:{a,b,c}){
+                float dx=p.x-batch.x,dz=p.z-batch.z;
+                batch.radius=std::max(batch.radius,dx*dx+dz*dz);
+            }
+            const V u{b.x-a.x,b.y-a.y,b.z-a.z},v{c.x-a.x,c.y-a.y,c.z-a.z};
+            const V n{u.y*v.z-u.z*v.y,u.z*v.x-u.x*v.z,u.x*v.y-u.y*v.x};
+            const float len=std::sqrt(n.x*n.x+n.y*n.y+n.z*n.z);
+            if(len<.000001f)continue;
+            float lum=.55f+.58f*std::abs(n.x*.36f+n.y*.78f+n.z*.51f)/len;
+            float slope=std::abs(n.y)/len;
+            V base=slope>.94f?V{.39f,.42f,.25f}:slope>.65f?V{.56f,.28f,.15f}:
+                slope>.09f?V{.18f,.26f,.19f}:V{.54f,.45f,.37f};
+            tri(a,b,c,{base.x*lum,base.y*lum,base.z*lum});
+            batch.count+=3;
+        }
+        if(mesh.empty())throw std::runtime_error("Empty CFORM");
+        for(auto& group:batches)group.radius=std::sqrt(group.radius);
+    }
     bool freeAt(float px,float pz) const {
         if(std::abs(px)>11.8f || pz< -14 || pz>34) return false;
         for(const auto& wall:walls)
@@ -201,6 +251,13 @@ struct Scene {
         return true;
     }
     void move(float dx,float dz,float dt){
+        if(flight){
+            const float step=14.f*std::clamp(dt,0.f,.06f)/std::max(1.f,std::hypot(dx,dz));
+            x+=step*(dx*std::cos(yaw)+dz*std::sin(yaw)*std::cos(pitch));
+            z+=step*(dz*std::cos(yaw)*std::cos(pitch)-dx*std::sin(yaw));
+            altitude+=step*dz*std::sin(pitch);
+            return;
+        }
         const float dist=3.8f*std::clamp(dt,0.f,.06f)/std::max(1.f,std::hypot(dx,dz));
         const float nx=x+dist*(dx*std::cos(yaw)+dz*std::sin(yaw));
         const float nz=z+dist*(dz*std::cos(yaw)-dx*std::sin(yaw));
@@ -220,8 +277,10 @@ struct Scene {
         }
         return id;
     }
-    void init(){
-        build();
+    void init(const char* path=nullptr){
+        if(path) loadMap(path); else build();
+        count=static_cast<GLsizei>(mesh.size());
+        box(0,0,0,180,180,180,{-1,0,0});
         program=glCreateProgram();
         for(auto type:{GL_VERTEX_SHADER,GL_FRAGMENT_SHADER}){
             GLuint id=shader(type,type==GL_VERTEX_SHADER?vs:fs);
@@ -231,6 +290,7 @@ struct Scene {
         GLint ok=0; glGetProgramiv(program,GL_LINK_STATUS,&ok);
         if(!ok)throw std::runtime_error("GLES link failed");
         glUseProgram(program);
+        glUniform1i(glGetUniformLocation(program,"flight"),flight);
         eyeLoc=glGetUniformLocation(program,"eye");
         rightLoc=glGetUniformLocation(program,"rightAxis");
         forwardLoc=glGetUniformLocation(program,"forward");
@@ -243,6 +303,7 @@ struct Scene {
             glEnableVertexAttribArray(i);
             glVertexAttribPointer(i,3,GL_FLOAT,GL_FALSE,sizeof(Vertex),reinterpret_cast<void*>(i*sizeof(V)));
         }
+        std::vector<Vertex>().swap(mesh);
         glEnable(GL_DEPTH_TEST);
         if(glGetError()!=GL_NO_ERROR)throw std::runtime_error("GLES buffer error");
     }
@@ -253,12 +314,19 @@ struct Scene {
         glClearColor(.69f,.68f,.58f,1.f);
         glClear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);
         glUseProgram(program); glBindVertexArray(vao);
-        glUniform3f(eyeLoc,x,1.68f,z);
+        glUniform3f(eyeLoc,x,altitude,z);
         glUniform3f(rightLoc,std::cos(yaw),0,-std::sin(yaw));
         glUniform3f(forwardLoc,std::sin(yaw)*std::cos(pitch),std::sin(pitch),std::cos(yaw)*std::cos(pitch));
         glUniform1f(aspectLoc,float(w)/std::max(1,h));
         glUniform1f(timeLoc,time);
-        glDrawArrays(GL_TRIANGLES,0,static_cast<GLsizei>(mesh.size()));
+        if(flight){
+            for(const auto& b:batches){
+                float range=115.f+b.radius;
+                if((x-b.x)*(x-b.x)+(z-b.z)*(z-b.z)<=range*range)
+                    glDrawArrays(GL_TRIANGLES,b.start,b.count);
+            }
+        } else glDrawArrays(GL_TRIANGLES,0,count);
+        glDrawArrays(GL_TRIANGLES,count,36);
         return std::hypot(x,z-26);
     }
 };
@@ -271,12 +339,20 @@ thread_local bool ready = false;
 }
 
 extern "C" JNIEXPORT jstring JNICALL
-Java_org_xray_corecheck_LevelActivity_createScene(JNIEnv* env,jclass,jfloat x,jfloat z){
+Java_org_xray_corecheck_LevelActivity_createScene(JNIEnv* env,jclass,jfloat x,jfloat y,jfloat z,jstring file){
     ready=false;
+    const char* path=file?env->GetStringUTFChars(file,nullptr):nullptr;
+    if(file && !path)return nullptr;
+    struct Release {
+        JNIEnv* env; jstring file; const char* path;
+        ~Release(){if(path)env->ReleaseStringUTFChars(file,path);}
+    } release{env,file,path};
     try {
         level=Scene{};
-        level.init();
-        if(level.freeAt(x,z)){level.x=x;level.z=z;}
+        level.init(path);
+        if(level.flight){
+            if(std::isfinite(y)){ level.x=x; level.z=z; level.altitude=y; }
+        } else if(level.freeAt(x,z)){level.x=x;level.z=z;}
         ready=true;
         return nullptr;
     } catch(const std::exception& error) {
@@ -289,10 +365,10 @@ Java_org_xray_corecheck_LevelActivity_createScene(JNIEnv* env,jclass,jfloat x,jf
 extern "C" JNIEXPORT jfloat JNICALL
 Java_org_xray_corecheck_LevelActivity_renderScene(JNIEnv* env,jclass,jint w,jint h,jfloat dt,
     jfloat dx,jfloat dz,jfloat angle,jfloat tilt,jfloatArray coords){
-    if(!ready || !coords || env->GetArrayLength(coords)!=2) return -1;
+    if(!ready || !coords || env->GetArrayLength(coords)!=3) return -1;
     const float distance=level.draw(w,h,dt,dx,dz,angle,tilt);
-    const jfloat pos[]={level.x,level.z};
-    env->SetFloatArrayRegion(coords,0,2,pos);
+    const jfloat pos[]={level.x,level.z,level.altitude};
+    env->SetFloatArrayRegion(coords,0,3,pos);
     if(env->ExceptionCheck() || glGetError()!=GL_NO_ERROR)return -1;
     return distance;
 }

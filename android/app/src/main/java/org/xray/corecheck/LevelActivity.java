@@ -19,7 +19,7 @@ import javax.microedition.khronos.opengles.GL10;
 
 public final class LevelActivity extends Activity implements GLSurfaceView.Renderer,
         Choreographer.FrameCallback {
-    private static native String createScene(float x, float z);
+    private static native String createScene(float x, float y, float z, String file);
     private static native float renderScene(int w, int h, float dt, float dx, float dz,
                                              float yaw, float pitch, float[] coords);
     private GLSurfaceView surface;
@@ -28,7 +28,11 @@ public final class LevelActivity extends Activity implements GLSurfaceView.Rende
     private FramePacer pacer;
     private boolean active;
     private volatile float yaw, pitch, dx, dz;
-    private final float[] coords = {0, -7};
+    private final float[] coords = {0, -7, Float.NaN};
+    private String mapFile;
+    private int target;
+    private long maxFrame;
+    private boolean flight, demo;
     private int width, height, frames;
     private long last, sample;
     private String gpu;
@@ -37,12 +41,35 @@ public final class LevelActivity extends Activity implements GLSurfaceView.Rende
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
         System.loadLibrary("xrcore_check");
+        android.content.SharedPreferences options = getSharedPreferences("video", MODE_PRIVATE);
+        target = options.getInt("fps", 60);
+        int mode = options.getInt("mode", 0);
+        demo = getIntent().getBooleanExtra("valley", false);
+        flight = demo || getIntent().getBooleanExtra("preview", false);
+        if (flight) {
+            mapFile = new java.io.File(getCacheDir(), demo ? "valley.cform" : "preview.cform").getAbsolutePath();
+            pitch = -.48f;
+        }
+        if (target == 60) {
+            android.view.WindowManager.LayoutParams params = getWindow().getAttributes();
+            params.preferredRefreshRate = 60f;
+            getWindow().setAttributes(params);
+        }
         FrameLayout root = new FrameLayout(this);
         surface = new GLSurfaceView(this);
         surface.setEGLContextClientVersion(3);
         surface.setEGLConfigChooser(8, 8, 8, 8, 16, 0);
         surface.setRenderer(this);
         surface.setRenderMode(GLSurfaceView.RENDERMODE_WHEN_DIRTY);
+        if (mode != 2) {
+            int limit = mode == 1 ? 540 : 720;
+            surface.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob) -> {
+                int w = r-l, h = b-t;
+                if (w <= 0 || h <= 0) return;
+                int height = Math.min(h, limit);
+                surface.getHolder().setFixedSize(Math.round(w * (float)height / h), height);
+            });
+        }
         root.addView(surface);
         controls = new Pad();
         root.addView(controls);
@@ -51,7 +78,7 @@ public final class LevelActivity extends Activity implements GLSurfaceView.Rende
         info.setTextSize(15);
         info.setBackgroundColor(0x990e1516);
         info.setPadding(24, 14, 24, 14);
-        info.setText("БЛОКПОСТ   /   Загрузка");
+        info.setText(flight ? "Загрузка CFORM" : "БЛОКПОСТ   /   Загрузка");
         root.addView(info, new FrameLayout.LayoutParams(-2,-2,Gravity.TOP|Gravity.START));
         Button back = new Button(this);
         back.setText("Выйти");
@@ -73,7 +100,7 @@ public final class LevelActivity extends Activity implements GLSurfaceView.Rende
         super.onResume();
         surface.onResume();
         active = true;
-        pacer = new FramePacer();
+        pacer = new FramePacer(target);
         Choreographer.getInstance().postFrameCallback(this);
     }
 
@@ -96,18 +123,28 @@ public final class LevelActivity extends Activity implements GLSurfaceView.Rende
     }
 
     @Override public void onSurfaceCreated(GL10 gl, EGLConfig config) {
-        String error = createScene(coords[0], coords[1]);
+        if (demo) {
+            try (java.io.InputStream in = getAssets().open("valley.cform")) {
+                java.nio.file.Files.copy(in, new java.io.File(mapFile).toPath(),
+                        java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+            } catch (java.io.IOException error) {
+                ready = false;
+                show("Ошибка чтения Долины");
+                return;
+            }
+        }
+        String error = createScene(coords[0], coords[2], coords[1], mapFile);
         ready = error == null;
         if (!ready) {
-            show("Ошибка OpenGL ES\n" + error);
+            show("Ошибка загрузки сцены\n" + error);
             return;
         }
         int[] count = new int[1];
         GLES30.glGetIntegerv(GLES30.GL_NUM_EXTENSIONS, count, 0);
         gpu = GLES30.glGetString(GLES30.GL_RENDERER) + " · " + count[0] + " расширений";
-        last = sample = 0;
+        last = sample = maxFrame = 0;
         frames = 0;
-        show("БЛОКПОСТ   /   Дойдите до маяка\n" + gpu);
+        show((flight ? "CFORM · полёт по направлению взгляда" : "БЛОКПОСТ   /   Дойдите до маяка") + "\n" + gpu);
     }
 
     @Override public void onSurfaceChanged(GL10 gl, int w, int h) {
@@ -119,6 +156,7 @@ public final class LevelActivity extends Activity implements GLSurfaceView.Rende
         if (!ready || width == 0 || height == 0) return;
         long now = System.nanoTime();
         float dt = last == 0 ? 0 : Math.min(.06f, (now-last)*1e-9f);
+        if (last != 0) maxFrame = Math.max(maxFrame, now-last);
         last = now;
         float distance = renderScene(width,height,dt,dx,dz,yaw,pitch,coords);
         if (distance < 0) {
@@ -126,14 +164,17 @@ public final class LevelActivity extends Activity implements GLSurfaceView.Rende
             show("Ошибка отрисовки GLES");
             return;
         }
-        boolean arrived = !reached && distance < 2.2f;
+        boolean arrived = !flight && !reached && distance < 2.2f;
         reached |= arrived;
         if (sample == 0) { sample = now; return; }
         ++frames;
         if (now - sample >= 1000000000L || arrived) {
             String goal = reached ? "Маяк найден" : "До маяка " + Math.round(distance) + " м";
-            show(String.format(Locale.ROOT, "БЛОКПОСТ   /   %s   ·   %.1f FPS\n%s",
-                    goal, frames * 1e9 / Math.max(1L, now-sample), gpu));
+            if (flight) goal = demo ? "Долина" : "CFORM";
+            show(String.format(Locale.ROOT, "%s  ·  %.1f/%d FPS  ·  макс. %.1f мс\n%s  ·  %d×%d",
+                    goal, frames * 1e9 / Math.max(1L, now-sample), target, maxFrame / 1e6,
+                    gpu, width, height));
+            maxFrame = 0;
             frames = 0;
             sample = now;
         }
