@@ -18,6 +18,13 @@ import java.nio.file.Files;
 
 public final class MainActivity extends Activity {
     private IntroMusic music;
+    private GameFolder folder;
+
+    @Override
+    protected void onDestroy() {
+        folder.close();
+        super.onDestroy();
+    }
 
     @Override
     protected void onResume() {
@@ -30,6 +37,8 @@ public final class MainActivity extends Activity {
         super.onActivityResult(request, code, data);
         if (request == IntroMusic.REQUEST && code == RESULT_OK && data != null)
             music.select(data.getData());
+        if (request == GameFolder.REQUEST && code == RESULT_OK && data != null)
+            folder.select(data.getData());
     }
 
     private Button run;
@@ -92,7 +101,7 @@ public final class MainActivity extends Activity {
     private static String report(File file) {
         int status = checkCore(file.getAbsolutePath());
         if (status < 0) return "xrCore · JNI ERROR";
-        String checks = "xrCore 0.6 · ARM64 PASS\nCRC32 " + ((status & 1) != 0 ? "PASS" : "FAIL")
+        String checks = "xrCore 0.7 · ARM64 PASS\nCRC32 " + ((status & 1) != 0 ? "PASS" : "FAIL")
                 + "\nxrMemory " + ((status & 16) != 0 ? "PASS" : "FAIL")
                 + "\nshared_str " + ((status & 32) != 0 ? "PASS" : "FAIL")
                 + "\nThreads + timer " + ((status & 64) != 0 ? "PASS" : "FAIL")
@@ -124,6 +133,7 @@ public final class MainActivity extends Activity {
         column.setPadding(pad, 2 * pad, pad, 2 * pad);
         music = new IntroMusic(this, column);
         column.addView(result);
+        folder = new GameFolder(this, column);
         run = new Button(this);
         run.setText("Тест 30 FPS · 3 с");
         run.setOnClickListener(view -> startProbe());
@@ -140,6 +150,7 @@ public final class MainActivity extends Activity {
         setContentView(scroll);
         try {
             System.loadLibrary("xrcore_check");
+            folder.start();
             File dir = getFilesDir();
             result.setText(dir == null ? "Хранилище недоступно"
                     : report(new File(dir, "xrCore-check.log")));

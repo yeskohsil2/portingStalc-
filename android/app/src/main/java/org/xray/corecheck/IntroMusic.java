@@ -4,6 +4,7 @@ import android.app.Activity;
 import android.content.ActivityNotFoundException;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.content.res.AssetFileDescriptor;
 import android.media.AudioAttributes;
 import android.media.AudioFocusRequest;
 import android.media.AudioManager;
@@ -25,6 +26,8 @@ final class IntroMusic {
             .setUsage(AudioAttributes.USAGE_GAME)
             .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC).build();
     private final Button toggle;
+    private final Button restore;
+    private boolean bundled;
     private final TextView status;
     private MediaPlayer player;
     private AudioFocusRequest focus;
@@ -35,6 +38,14 @@ final class IntroMusic {
         activity = owner;
         prefs = owner.getSharedPreferences("intro", Activity.MODE_PRIVATE);
         audio = owner.getSystemService(AudioManager.class);
+        try (AssetFileDescriptor asset = owner.getAssets().openFd("menu_theme.mp3")) {
+            bundled = asset.getLength() > 0;
+        } catch (IOException missing) {
+            bundled = false;
+        }
+        if (bundled && !prefs.getBoolean("theme07", false)) {
+            prefs.edit().putBoolean("theme07", true).putBoolean("useTheme", true).apply();
+        }
         Button choose = new Button(owner);
         choose.setText("Выбрать музыку заставки");
         choose.setOnClickListener(view -> {
@@ -51,6 +62,15 @@ final class IntroMusic {
             }
         });
         column.addView(choose);
+        restore = new Button(owner);
+        restore.setOnClickListener(view -> {
+            release();
+            position = 0;
+            boolean theme = !prefs.getBoolean("useTheme", false);
+            prefs.edit().putBoolean("useTheme", theme).putBoolean("enabled", true).apply();
+            update();
+        });
+        column.addView(restore);
         toggle = new Button(owner);
         toggle.setOnClickListener(view -> {
             prefs.edit().putBoolean("enabled", !prefs.getBoolean("enabled", true)).apply();
@@ -76,7 +96,7 @@ final class IntroMusic {
         }
         release();
         position = 0;
-        prefs.edit().putString("track", uri.toString()).putBoolean("enabled", true).apply();
+        prefs.edit().putBoolean("useTheme", false).putString("track", uri.toString()).putBoolean("enabled", true).apply();
         if (previous != null && !previous.equals(uri.toString())) {
             try {
                 activity.getContentResolver().releasePersistableUriPermission(
@@ -124,10 +144,13 @@ final class IntroMusic {
         release();
         String track = prefs.getString("track", null);
         boolean enabled = prefs.getBoolean("enabled", true);
-        toggle.setVisibility(track == null ? android.view.View.GONE : android.view.View.VISIBLE);
+        boolean theme = bundled && (track == null || prefs.getBoolean("useTheme", false));
+        restore.setVisibility(bundled && track != null ? android.view.View.VISIBLE : android.view.View.GONE);
+        restore.setText(theme ? "Мой трек" : "Вернуть тему меню");
+        toggle.setVisibility(track == null && !theme ? android.view.View.GONE : android.view.View.VISIBLE);
         toggle.setText(enabled ? "Выключить музыку" : "Включить музыку");
-        if (track == null || !enabled) {
-            statusMessage(track == null ? "Выберите свой OGG, MP3 или WAV" : "Музыка выключена");
+        if ((!theme && track == null) || !enabled) {
+            statusMessage(!theme && track == null ? "Выберите свой OGG, MP3 или WAV" : "Музыка выключена");
             return;
         }
         statusMessage("Загрузка музыки");
@@ -140,7 +163,13 @@ final class IntroMusic {
                 return true;
             });
             current.setOnPreparedListener(this::play);
-            current.setDataSource(activity, Uri.parse(track));
+            if (theme) {
+                try (AssetFileDescriptor asset = activity.getAssets().openFd("menu_theme.mp3")) {
+                    current.setDataSource(asset.getFileDescriptor(), asset.getStartOffset(), asset.getLength());
+                }
+            } else {
+                current.setDataSource(activity, Uri.parse(track));
+            }
             current.prepareAsync();
         } catch (IOException | RuntimeException error) {
             fail("Не удалось открыть трек. Выберите файл заново.");

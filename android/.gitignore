@@ -2,3 +2,5 @@
 .cxx/
 build/
 local.properties
+
+/app/src/main/assets/menu_theme.mp3

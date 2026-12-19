@@ -143,7 +143,7 @@ thread_local bool valid = false;
 
 void capture(const char* text)
 {
-    const char* expected[] = {"xrCore 0.6", "Log 100%", "ARM64"};
+    const char* expected[] = {"xrCore 0.7", "Log 100%", "ARM64"};
     valid = valid && received < 3 && std::strcmp(text, expected[received]) == 0;
     ++received;
 }
@@ -161,7 +161,7 @@ int checkCoreStatus(std::FILE* file)
     valid = true;
     xrSetLogStream(file);
     SetLogCB(capture);
-    Log("xrCore", "0.6");
+    Log("xrCore", "0.7");
     const bool first = xrLastLogSucceeded();
     Msg("Log %d%%\nARM64", 100);
     xrSetLogStream(nullptr);
@@ -171,7 +171,7 @@ int checkCoreStatus(std::FILE* file)
     if (valid && received == 3)
         result |= 4;
     if (file) {
-        constexpr char expected[] = "xrCore 0.6\nLog 100%\nARM64\n";
+        constexpr char expected[] = "xrCore 0.7\nLog 100%\nARM64\n";
         char actual[sizeof(expected)]{};
         const bool matches = !std::ferror(file) && std::fseek(file, 0, SEEK_SET) == 0
             && std::fread(actual, 1, sizeof(actual), file) == sizeof(expected) - 1
@@ -184,7 +184,27 @@ int checkCoreStatus(std::FILE* file)
 }
 }
 
+#include <cerrno>
+#include <unistd.h>
+
+// The caller owns a freshly opened descriptor. SAF may supply a pipe.
+static int read_prefix(int fd)
+{
+    unsigned char data[4096];
+    ssize_t n;
+    do {
+        n = ::read(fd, data, sizeof(data));
+    } while (n < 0 && errno == EINTR);
+    return n < 0 ? -errno : static_cast<int>(n);
+}
+
 #ifdef __ANDROID__
+extern "C" JNIEXPORT jint JNICALL
+Java_org_xray_corecheck_GameFolder_readPrefix(JNIEnv*, jclass, jint fd)
+{
+    return read_prefix(fd);
+}
+
 extern "C" JNIEXPORT jint JNICALL
 Java_org_xray_corecheck_MainActivity_checkCore(JNIEnv* env, jclass, jstring path)
 {
@@ -205,6 +225,17 @@ Java_org_xray_corecheck_MainActivity_checkCore(JNIEnv* env, jclass, jstring path
 
 int main()
 {
+    if (read_prefix(-1) != -EBADF)
+        return 7;
+    int ends[2];
+    if (pipe(ends) != 0)
+        return 8;
+    const auto written = write(ends[1], "ltx", 3);
+    close(ends[1]);
+    const bool ok = written == 3 && read_prefix(ends[0]) == 3 && read_prefix(ends[0]) == 0;
+    close(ends[0]);
+    if (!ok)
+        return 9;
     if (checkCoreStatus(nullptr) != 119)
         return 6;
     if (checkCoreStatus(std::tmpfile()) != 127)
