@@ -33,20 +33,22 @@ final class GameFolder {
     private int generation;
     private java.util.concurrent.Future<?> pending;
 
-    private static native int readPrefix(int fd);
+    private static native int catalogSize(boolean clear);
+    private static native int sourceOf(byte[] path);
+    private static native byte[] readEntry(int fd, byte[] path);
 
-    private static native int[] inspectArchive(int fd);
+    private static native int[] inspectArchive(int fd, int source);
 
-    private String inspectDb(Uri root, String id, String name) throws IOException {
+    private String inspectDb(Uri root, String id, String name, int source) throws IOException {
         Uri file = DocumentsContract.buildDocumentUriUsingTree(root, id);
         try (ParcelFileDescriptor fd = resolver.openFileDescriptor(file, "r")) {
             if (fd == null) throw new IOException("Файл недоступен");
-            int[] report = inspectArchive(fd.getFd());
+            int[] report = inspectArchive(fd.getFd(), source);
             if (report == null || report.length != 5) return name + " · ошибка JNI";
             String[] errors = {"", "Нужен локальный файл с произвольным доступом",
                     "Повреждённый или неизвестный формат блоков",
                     "Не удалось прочитать таблицу файлов",
-                    "Превышен лимит памяти для таблицы",
+                    "Лимит таблицы или индекса",
                     "Ошибка распаковки LZO1X", "CRC32 не совпадает"};
             if (report[0] != 0) return name + " · " + errors[report[0]];
             String checked = report[3] == 0 ? "Нет образца до 4 МиБ"
@@ -138,27 +140,80 @@ final class GameFolder {
         return id;
     }
 
-    private String probe(Uri root, String id, String name) throws IOException {
+    private static final int MAX_FILE = 4 * 1024 * 1024;
+
+    private byte[] readLoose(Uri root, String id) throws IOException {
         Uri file = DocumentsContract.buildDocumentUriUsingTree(root, id);
-        try (ParcelFileDescriptor fd = resolver.openFileDescriptor(file, "r")) {
-            if (fd == null) throw new IOException("Файл недоступен");
-            int bytes = readPrefix(fd.getFd());
-            if (bytes < 0) throw new IOException("Ошибка чтения " + bytes);
-            if (bytes == 0) throw new IOException("Пустой файл " + name);
-            return "Чтение PASS · " + name + "\nПрочитано байт " + bytes;
+        try (java.io.InputStream in = resolver.openInputStream(file)) {
+            if (in == null) throw new IOException("Файл недоступен");
+            java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+            byte[] block = new byte[16384];
+            int n;
+            while ((n = in.read(block)) != -1) {
+                if (n == 0 || out.size() + n > MAX_FILE) throw new IOException("Ошибка чтения или лимит 4 МиБ");
+                out.write(block, 0, n);
+            }
+            return out.toByteArray();
+        }
+    }
+
+    private final class Mount implements Ltx.Reader {
+        final Uri root;
+        final java.util.List<String> ids = new java.util.ArrayList<>();
+        final java.util.List<String> names = new java.util.ArrayList<>();
+        String origin;
+
+        Mount(Uri root) { this.root = root; }
+
+        public byte[] read(String relative) throws IOException {
+            if (Thread.currentThread().isInterrupted()) throw new IOException("Остановлено");
+            String path = GamePath.relative(relative);
+            for (String candidate : new String[]{"gamedata/" + path, path}) {
+                String id = resolve(root, candidate);
+                if (id != null) {
+                    if (origin == null) origin = candidate;
+                    return readLoose(root, id);
+                }
+            }
+            byte[] key = path.getBytes(java.nio.charset.Charset.forName("windows-1251"));
+            int source = sourceOf(key);
+            if (source < 0 || source >= ids.size()) throw new IOException("Не найден " + path);
+            if (origin == null) origin = names.get(source);
+            Uri file = DocumentsContract.buildDocumentUriUsingTree(root, ids.get(source));
+            try (ParcelFileDescriptor fd = resolver.openFileDescriptor(file, "r")) {
+                if (fd == null) throw new IOException("Файл недоступен");
+                byte[] data = readEntry(fd.getFd(), key);
+                if (data == null) throw new IOException("Ошибка чтения, CRC или лимит 4 МиБ для " + path);
+                return data;
+            }
+        }
+
+        String describe(String file) {
+            origin = null;
+            Ltx config = new Ltx();
+            try {
+                config.load(GamePath.expand("$game_config$", file), this);
+                if (config.sections() == 0) throw new IOException("Нет секций");
+                return file + " · " + origin + "\nСекций " + config.sections() + ", файлов " + config.files();
+            } catch (IOException | IllegalArgumentException error) {
+                return file + (origin == null ? "" : " · " + origin) + "\n" + error.getMessage();
+            }
         }
     }
 
     private String scan(Uri root) throws IOException {
-        StringBuilder result = new StringBuilder();
-        for (String path : new String[]{"config\\system.ltx", "gamedata\\config\\system.ltx"}) {
-            String id = resolve(root, path);
-            if (id != null) {
-                result.append(probe(root, id, path)).append("\n");
-                break;
-            }
+        catalogSize(true);
+        try {
+            return mountedScan(root);
+        } finally {
+            catalogSize(true);
         }
-        java.util.Map<String, String> archives = new java.util.TreeMap<>();
+    }
+
+    private String mountedScan(Uri root) throws IOException {
+        Mount mount = new Mount(root);
+        StringBuilder result = new StringBuilder();
+        java.util.Map<String, String> archives = new java.util.TreeMap<>(String.CASE_INSENSITIVE_ORDER);
         try (Cursor cursor = children(root, DocumentsContract.getTreeDocumentId(root))) {
             while (cursor.moveToNext()) {
                 String name = cursor.getString(1);
@@ -168,18 +223,20 @@ final class GameFolder {
                 archives.put(name, cursor.getString(0));
             }
         }
-        if (archives.isEmpty() && result.length() == 0)
-            return "Не найдены config/system.ltx или gamedata.db*";
         for (java.util.Map.Entry<String, String> item : archives.entrySet()) {
             if (Thread.currentThread().isInterrupted()) break;
             try {
-                result.append(inspectDb(root, item.getValue(), item.getKey()));
+                int source = mount.ids.size();
+                mount.ids.add(item.getValue());
+                mount.names.add(item.getKey());
+                result.append(inspectDb(root, item.getValue(), item.getKey(), source));
             } catch (IOException | SecurityException error) {
                 result.append(item.getKey()).append(" · файл недоступен");
             }
             result.append("\n");
         }
-        return result.toString().trim();
+        return "Индекс архивов · " + catalogSize(false) + "\n" + mount.describe("system.ltx")
+                + "\n" + mount.describe("game.ltx") + "\n" + result.toString().trim();
     }
 
     private void inspect(Uri root) {

@@ -13,6 +13,20 @@ final class GamePath {
         return names;
     }
 
+    static String relative(String path) {
+        return String.join("/", parts(path)).toLowerCase(Locale.ROOT);
+    }
+
+    static String expand(String alias, String path) {
+        String name = relative(path);
+        switch (alias) {
+            case "$game_data$": return name;
+            case "$game_config$": return "config/" + name;
+            case "$game_textures$": return "textures/" + name;
+            default: throw new IllegalArgumentException("Неизвестный путь " + alias);
+        }
+    }
+
     static boolean archive(String name) {
         return name != null && name.toLowerCase(Locale.ROOT).matches("gamedata\\.db[0-9a-z]*");
     }

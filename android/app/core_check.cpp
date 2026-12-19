@@ -143,7 +143,7 @@ thread_local bool valid = false;
 
 void capture(const char* text)
 {
-    const char* expected[] = {"xrCore 0.8", "Log 100%", "ARM64"};
+    const char* expected[] = {"xrCore 0.9", "Log 100%", "ARM64"};
     valid = valid && received < 3 && std::strcmp(text, expected[received]) == 0;
     ++received;
 }
@@ -161,7 +161,7 @@ int checkCoreStatus(std::FILE* file)
     valid = true;
     xrSetLogStream(file);
     SetLogCB(capture);
-    Log("xrCore", "0.8");
+    Log("xrCore", "0.9");
     const bool first = xrLastLogSucceeded();
     Msg("Log %d%%\nARM64", 100);
     xrSetLogStream(nullptr);
@@ -171,7 +171,7 @@ int checkCoreStatus(std::FILE* file)
     if (valid && received == 3)
         result |= 4;
     if (file) {
-        constexpr char expected[] = "xrCore 0.8\nLog 100%\nARM64\n";
+        constexpr char expected[] = "xrCore 0.9\nLog 100%\nARM64\n";
         char actual[sizeof(expected)]{};
         const bool matches = !std::ferror(file) && std::fseek(file, 0, SEEK_SET) == 0
             && std::fread(actual, 1, sizeof(actual), file) == sizeof(expected) - 1
@@ -187,7 +187,8 @@ int checkCoreStatus(std::FILE* file)
 #include <cerrno>
 #include <unistd.h>
 
-// The caller owns a freshly opened descriptor. SAF may supply a pipe.
+#ifndef __ANDROID__
+// Regression test for pipe descriptors on the host.
 static int read_prefix(int fd)
 {
     unsigned char data[4096];
@@ -198,6 +199,7 @@ static int read_prefix(int fd)
     return n < 0 ? -errno : static_cast<int>(n);
 }
 
+#endif
 #include "../../xrCore/archive_portable.h"
 #include <cstdlib>
 #include <fcntl.h>
@@ -218,7 +220,14 @@ static bool check_archive(const char* base)
     const int fd = mkstemp(path);
     if (fd < 0) return false;
     bool valid = unlink(path) == 0 && write(fd, fixture, sizeof(fixture)) == sizeof(fixture);
-    const auto r = xrdb::inspect(fd);
+    xrdb::Catalog files;
+    const auto r = xrdb::inspect(fd, &files, 3);
+    const auto item = files.find("config/system.ltx");
+    valid = valid && files.size() == 2 && item != files.end() && item->second.source == 3;
+    if (valid) {
+        const auto data = xrdb::load(fd, item->second);
+        valid = data.size() == 128 && std::memcmp(data.data(), "abcd", 4) == 0;
+    }
     valid = valid && r.error == xrdb::ok && r.files == 2 && r.compressed == 2 &&
             r.verified == 1 && r.system;
     fixture[9] ^= 1;
@@ -231,21 +240,62 @@ static bool check_archive(const char* base)
 }
 
 #ifdef __ANDROID__
-extern "C" JNIEXPORT jintArray JNICALL
-Java_org_xray_corecheck_GameFolder_inspectArchive(JNIEnv* env, jclass, jint fd)
+// One catalog per serial SAF worker. Java clears it in a finally block.
+static thread_local xrdb::Catalog catalog;
+
+extern "C" JNIEXPORT jint JNICALL
+Java_org_xray_corecheck_GameFolder_catalogSize(JNIEnv*, jclass, jboolean clear)
 {
-    const auto r = xrdb::inspect(fd);
+    const jint count = static_cast<jint>(catalog.size());
+    if (clear) xrdb::Catalog{}.swap(catalog);
+    return count;
+}
+
+static const xrdb::Entry* lookup(JNIEnv* env, jbyteArray path)
+{
+    if (!path) return nullptr;
+    const auto n = env->GetArrayLength(path);
+    if (n < 1 || n >= 520) return nullptr;
+    std::string key(n, 0);
+    env->GetByteArrayRegion(path, 0, n, reinterpret_cast<jbyte*>(key.data()));
+    if (env->ExceptionCheck()) return nullptr;
+    const auto it = catalog.find(key);
+    return it == catalog.end() ? nullptr : &it->second;
+}
+
+extern "C" JNIEXPORT jint JNICALL
+Java_org_xray_corecheck_GameFolder_sourceOf(JNIEnv* env, jclass, jbyteArray path)
+{
+    try {
+        const auto* entry = lookup(env, path);
+        return entry ? entry->source : -1;
+    } catch (...) { return -2; }
+}
+
+extern "C" JNIEXPORT jbyteArray JNICALL
+Java_org_xray_corecheck_GameFolder_readEntry(JNIEnv* env, jclass, jint fd, jbyteArray path)
+{
+    try {
+        const auto* entry = lookup(env, path);
+        if (!entry) return nullptr;
+        auto data = xrdb::load(fd, *entry);
+        const auto n = static_cast<jsize>(data.size());
+        auto result = env->NewByteArray(n);
+        if (!result || env->ExceptionCheck()) return nullptr;
+        if (n) env->SetByteArrayRegion(result, 0, n, reinterpret_cast<const jbyte*>(data.data()));
+        return env->ExceptionCheck() ? nullptr : result;
+    } catch (...) { return nullptr; }
+}
+
+extern "C" JNIEXPORT jintArray JNICALL
+Java_org_xray_corecheck_GameFolder_inspectArchive(JNIEnv* env, jclass, jint fd, jint source)
+{
+    const auto r = xrdb::inspect(fd, &catalog, source);
     const jint values[] = {r.error, r.files, r.compressed, r.verified, r.system};
     jintArray result = env->NewIntArray(5);
     if (!result || env->ExceptionCheck()) return nullptr;
     env->SetIntArrayRegion(result, 0, 5, values);
     return env->ExceptionCheck() ? nullptr : result;
-}
-
-extern "C" JNIEXPORT jint JNICALL
-Java_org_xray_corecheck_GameFolder_readPrefix(JNIEnv*, jclass, jint fd)
-{
-    return read_prefix(fd);
 }
 
 extern "C" JNIEXPORT jint JNICALL
@@ -257,7 +307,8 @@ Java_org_xray_corecheck_MainActivity_checkCore(JNIEnv* env, jclass, jstring path
     if (!filename)
         return -1;
     std::FILE* file = std::fopen(filename, "w+b");
-    const bool archive = check_archive(filename);
+    bool archive = false;
+    try { archive = check_archive(filename); } catch (...) { archive = false; }
     env->ReleaseStringUTFChars(path, filename);
     return checkCoreStatus(file) | (archive ? 128 : 0);
 }

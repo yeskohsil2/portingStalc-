@@ -333,16 +333,15 @@ Bytes unpack(const Bytes& in, size_t size)
     }
 }
 
-struct Entry {
-    u32 crc, offset, real, stored;
-};
+
 
 struct Table {
     Report report;
     Entry sample{};
+    Catalog files;
 };
 
-Table parse(const Bytes& data, bool sized, u64 begin, u64 end)
+Table parse(const Bytes& data, bool sized, u64 begin, u64 end, int source, size_t budget)
 {
     Table result;
     size_t p = 0;
@@ -378,6 +377,14 @@ Table parse(const Bytes& data, bool sized, u64 begin, u64 end)
         if (!e.real && !e.stored && name.back() == '/') continue;
         if (e.real < e.stored || (e.real && !e.stored) ||
             (e.stored && (e.offset < begin || u64(e.offset) + e.stored > end))) throw index;
+        if (source >= 0) {
+            if (name.compare(0, 9, "gamedata/") == 0) name.erase(0, 9);
+            if (name.empty() || name.front() == '/' || name.find("//") != std::string::npos ||
+                ("/" + name + "/").find("/./") != std::string::npos) throw index;
+            if (result.files.size() >= budget) throw limit;
+            e.source = source;
+            result.files.insert_or_assign(name, e);
+        }
         ++result.report.files;
         if (e.real != e.stored) ++result.report.compressed;
         const bool system = name == "config/system.ltx" || name == "gamedata/config/system.ltx";
@@ -389,7 +396,7 @@ Table parse(const Bytes& data, bool sized, u64 begin, u64 end)
     return result;
 }
 
-Report check(int fd)
+Report check(int fd, Catalog* catalog, int source)
 {
     struct stat st{};
     if (fstat(fd, &st) || !S_ISREG(st.st_mode) || st.st_size <= 0) throw io;
@@ -421,27 +428,44 @@ Report check(int fd)
     Bytes data(length);
     readAt(fd, table, data.data(), length);
     if (compressed) data = Decoder(data).decode();
+    constexpr size_t maxEntries = 100000;
+    if (catalog && catalog->size() >= maxEntries) throw limit;
+    const size_t budget = catalog ? maxEntries - catalog->size() : 0;
+    if (!catalog) source = -1;
     Table entries;
     try {
-        entries = parse(data, false, begin, end);
-    } catch (Error) {
-        entries = parse(data, true, begin, end);
+        entries = parse(data, false, begin, end, source, budget);
+    } catch (Error error) {
+        if (error != index) throw;
+        entries = parse(data, true, begin, end, source, budget);
     }
     const Entry e = entries.sample;
     if (e.real) {
-        Bytes file(e.stored);
-        readAt(fd, e.offset, file.data(), e.stored);
-        if (e.real != e.stored) file = unpack(file, e.real);
-        if (crc32(file.data(), e.real) != e.crc) throw checksum;
+        load(fd, e);
         entries.report.verified = 1;
+    }
+    if (catalog) {
+        catalog->reserve(catalog->size() + entries.files.size());
+        for (const auto& item : entries.files) catalog->erase(item.first);
+        catalog->merge(entries.files);
     }
     return entries.report;
 }
 }
 
-Report inspect(int fd) noexcept
+Bytes load(int fd, const Entry& e)
 {
-    try { return check(fd); }
+    if (e.real > maxSample || e.stored > e.real) throw limit;
+    Bytes file(e.stored);
+    readAt(fd, e.offset, file.data(), e.stored);
+    if (e.real != e.stored) file = unpack(file, e.real);
+    if (crc32(file.data(), e.real) != e.crc) throw checksum;
+    return file;
+}
+
+Report inspect(int fd, Catalog* catalog, int source) noexcept
+{
+    try { return check(fd, catalog, source); }
     catch (Error error) { return {error}; }
     catch (const std::bad_alloc&) { return {limit}; }
     catch (...) { return {structure}; }
