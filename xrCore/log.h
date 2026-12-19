@@ -3,6 +3,18 @@
 
 #define VPUSH(a) a.x, a.y, a.z
 
+#ifdef XR_PORTABLE_CORE
+#include "_types.h"
+using LogCallback = void (*)(LPCSTR);
+void SetLogCB(LogCallback cb);
+void Msg(LPCSTR format, ...) __attribute__((format(printf, 1, 2)));
+void Log(LPCSTR msg);
+void Log(LPCSTR msg, LPCSTR value);
+void Log(LPCSTR msg, u32 value);
+void Log(LPCSTR msg, int value);
+void Log(LPCSTR msg, float value);
+bool xrLastLogSucceeded();
+#else
 void XRCORE_API __cdecl Msg(LPCSTR format, ...);
 void XRCORE_API Log(LPCSTR msg);
 void XRCORE_API Log(LPCSTR msg);
@@ -23,5 +35,6 @@ void XRCORE_API FlushLog();
 
 extern XRCORE_API xr_vector<shared_str>* LogFile;
 extern XRCORE_API BOOL LogExecCB;
+#endif
 
 #endif

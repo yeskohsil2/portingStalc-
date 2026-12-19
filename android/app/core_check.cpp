@@ -11,7 +11,6 @@ static_assert(sizeof(BOOL) == 4 && sizeof(string_path) == 520);
 static_assert(alignof(u32) == 4 && alignof(u64) == 8);
 static_assert(sizeof(std::size_t) == 8);
 #ifdef __ANDROID__
-#include <android/log.h>
 #include <jni.h>
 static_assert(sizeof(void*) == 8 && sizeof(long) == 8);
 static_assert(__BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__);
@@ -27,18 +26,81 @@ static bool check_crc()
            crc32(binary, sizeof(binary)) == 0xd358432cu;
 }
 
+#include "../../xrCore/log.h"
+#include <cstring>
+
+namespace {
+thread_local unsigned received = 0;
+thread_local bool valid = false;
+
+void capture(const char* text)
+{
+    const char* expected[] = {"xrCore 0.3", "Log 100%", "ARM64"};
+    valid = valid && received < 3 && std::strcmp(text, expected[received]) == 0;
+    ++received;
+}
+
+int checkCoreStatus()
+{
+    int result = check_crc() ? 1 : 0;
+    received = 0;
+    valid = true;
+    SetLogCB(capture);
+    Log("xrCore", "0.3");
+    const bool first = xrLastLogSucceeded();
+    Msg("Log %d%%\nARM64", 100);
+    if (first && xrLastLogSucceeded())
+        result |= 2;
+    SetLogCB(nullptr);
+    if (valid && received == 3)
+        result |= 4;
+    return result;
+}
+}
+
 #ifdef __ANDROID__
-extern "C" JNIEXPORT jboolean JNICALL
+extern "C" JNIEXPORT jint JNICALL
 Java_org_xray_corecheck_MainActivity_checkCore(JNIEnv*, jclass)
 {
-    const bool ok = check_crc();
-    __android_log_print(ok ? ANDROID_LOG_INFO : ANDROID_LOG_ERROR,
-                        "xrCore", "ARM64 types PASS, CRC32 %s", ok ? "PASS" : "FAIL");
-    return ok ? JNI_TRUE : JNI_FALSE;
+    return checkCoreStatus();
 }
 #else
+#include <atomic>
+#include <string>
+#include <thread>
+#include <vector>
+
 int main()
 {
-    return check_crc() ? 0 : 1;
+    if (checkCoreStatus() != 7)
+        return 1;
+    Log(nullptr);
+    if (xrLastLogSucceeded())
+        return 2;
+    static std::string output;
+    SetLogCB([](const char* s) { output += s; });
+    const std::string longLine = std::string(2999, 'a') + "Я" + std::string(4000, 'b');
+    Log(longLine.c_str());
+    if (!xrLastLogSucceeded() || output != longLine)
+        return 3;
+    output.clear();
+    Msg("%s", longLine.c_str());
+    if (xrLastLogSucceeded() || output.find(" [truncated]") == std::string::npos)
+        return 4;
+    static std::atomic<unsigned> count{0};
+    SetLogCB([](const char* s) {
+        if (std::strcmp(s, "worker 42") == 0)
+            ++count;
+    });
+    std::vector<std::thread> workers;
+    for (int i = 0; i < 4; ++i)
+        workers.emplace_back([] {
+            for (int j = 0; j < 100; ++j)
+                Log("worker", 42);
+        });
+    for (auto& worker : workers)
+        worker.join();
+    SetLogCB(nullptr);
+    return count == 400 ? 0 : 5;
 }
 #endif
