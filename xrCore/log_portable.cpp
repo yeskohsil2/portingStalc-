@@ -10,6 +10,7 @@
 
 namespace {
 std::recursive_mutex writeLock;
+std::FILE* fileStream = nullptr;
 LogCallback callback = nullptr;
 thread_local bool inCallback = false;
 thread_local int lineResult = 0;
@@ -26,6 +27,8 @@ bool emit(const char* line)
     const int rc = std::fprintf(stderr, "%s\n", line);
     const bool ok = rc >= 0;
 #endif
+    const bool stored = fileStream && std::fprintf(fileStream, "%s\n", line) >= 0
+                        && std::fflush(fileStream) == 0;
     lineResult = rc;
     if (callback && !inCallback) {
         struct Guard {
@@ -35,12 +38,18 @@ bool emit(const char* line)
         callback(line);
         lineResult = rc;
     }
-    return ok;
+    return ok || stored;
 }
 }
 
 int xrLastLineResult() { return lineResult; }
 bool xrLastLogSucceeded() { return succeeded; }
+
+void xrSetLogStream(std::FILE* stream)
+{
+    std::lock_guard<std::recursive_mutex> lock(writeLock);
+    fileStream = stream;
+}
 
 void SetLogCB(LogCallback cb)
 {

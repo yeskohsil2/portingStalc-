@@ -36,38 +36,56 @@ thread_local bool valid = false;
 
 void capture(const char* text)
 {
-    const char* expected[] = {"xrCore 0.3.1", "Log 100%", "ARM64"};
+    const char* expected[] = {"xrCore 0.3.2", "Log 100%", "ARM64"};
     valid = valid && received < 3 && std::strcmp(text, expected[received]) == 0;
     if (received < 3)
         codes[received] = xrLastLineResult();
     ++received;
 }
 
-int checkCoreStatus()
+int checkCoreStatus(std::FILE* file)
 {
     int result = check_crc() ? 1 : 0;
     for (int& code : codes)
         code = 0;
     received = 0;
     valid = true;
+    xrSetLogStream(file);
     SetLogCB(capture);
-    Log("xrCore", "0.3.1");
-    const bool first = xrLastLogSucceeded();
+    Log("xrCore", "0.3.2");
     Msg("Log %d%%\nARM64", 100);
-    if (first && xrLastLogSucceeded())
+    xrSetLogStream(nullptr);
+    if (codes[0] > 0 && codes[1] > 0 && codes[2] > 0)
         result |= 2;
     SetLogCB(nullptr);
     if (valid && received == 3)
         result |= 4;
+    if (file) {
+        constexpr char expected[] = "xrCore 0.3.2\nLog 100%\nARM64\n";
+        char actual[sizeof(expected)]{};
+        const bool matches = !std::ferror(file) && std::fseek(file, 0, SEEK_SET) == 0
+            && std::fread(actual, 1, sizeof(actual), file) == sizeof(expected) - 1
+            && std::feof(file) && !std::ferror(file)
+            && std::memcmp(actual, expected, sizeof(expected) - 1) == 0;
+        if (std::fclose(file) == 0 && matches)
+            result |= 8;
+    }
     return result;
 }
 }
 
 #ifdef __ANDROID__
 extern "C" JNIEXPORT jintArray JNICALL
-Java_org_xray_corecheck_MainActivity_checkCore(JNIEnv* env, jclass)
+Java_org_xray_corecheck_MainActivity_checkCore(JNIEnv* env, jclass, jstring path)
 {
-    const int status = checkCoreStatus();
+    if (!path)
+        return nullptr;
+    const char* filename = env->GetStringUTFChars(path, nullptr);
+    if (!filename)
+        return nullptr;
+    std::FILE* file = std::fopen(filename, "w+b");
+    env->ReleaseStringUTFChars(path, filename);
+    const int status = checkCoreStatus(file);
     int warning = 0;
     if (!(status & 2)) {
         Log("~ xrCore INFO delivery failed, checking WARN");
@@ -88,7 +106,9 @@ Java_org_xray_corecheck_MainActivity_checkCore(JNIEnv* env, jclass)
 
 int main()
 {
-    if (checkCoreStatus() != 7 || codes[0] <= 0 || codes[1] <= 0 || codes[2] <= 0)
+    if (checkCoreStatus(nullptr) != 7)
+        return 6;
+    if (checkCoreStatus(std::tmpfile()) != 15 || codes[0] <= 0 || codes[1] <= 0 || codes[2] <= 0)
         return 1;
     Log(nullptr);
     if (xrLastLogSucceeded())

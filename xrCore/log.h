@@ -5,6 +5,9 @@
 
 #ifdef XR_PORTABLE_CORE
 #include "_types.h"
+#include <cstdio>
+// Caller owns the stream and must detach it before closing.
+void xrSetLogStream(std::FILE* stream);
 using LogCallback = void (*)(LPCSTR);
 void SetLogCB(LogCallback cb);
 void Msg(LPCSTR format, ...) __attribute__((format(printf, 1, 2)));
