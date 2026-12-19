@@ -1,7 +1,13 @@
+#ifdef XR_PORTABLE_CRC
+#include <cstdint>
+using u32 = std::uint32_t;
+using u8 = std::uint8_t;
+#else
 #include "stdafx.h"
 #pragma hdrstop
 
 static BOOL crc32_ready = FALSE;
+#endif
 static u32 crc32_table[256]; // Lookup table array
 
 inline u32 Reflect(u32 ref, char ch) // Reflects CRC bits in the lookup table
@@ -41,11 +47,16 @@ void crc32_init()
 
 u32 crc32(const void* P, u32 len)
 {
+#ifdef XR_PORTABLE_CRC
+	static const bool ready = (crc32_init(), true);
+	(void)ready;
+#else
 	if (!crc32_ready)
 	{
 		crc32_init();
 		crc32_ready = TRUE;
 	}
+#endif
 
 	// Pass a text string to this function and it will return the CRC.
 

@@ -1,0 +1,38 @@
+name: Android xrCore
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  core:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Test xrCore CRC32 with UBSan
+        run: |
+          g++ -std=c++17 -Wall -Wextra -Werror -DXR_PORTABLE_CRC=1 -fsanitize=undefined -fno-sanitize-recover=all android/app/core_check.cpp xrCore/crc32.cpp -o /tmp/check
+          /tmp/check
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v3
+      - name: Install Android tools
+        run: sdkmanager "platforms;android-35" "build-tools;34.0.0" "ndk;27.2.12479018" "cmake;3.22.1"
+      - name: Assemble debug APK
+        working-directory: android
+        run: ./gradlew --no-daemon :app:assembleDebug --stacktrace
+      - name: Check APK
+        run: |
+          apk=android/app/build/outputs/apk/debug/app-debug.apk
+          unzip -tq "$apk"
+          unzip -Z1 "$apk" | grep -Fx 'lib/arm64-v8a/libxrcore_check.so'
+          "$ANDROID_HOME/build-tools/34.0.0/apksigner" verify "$apk"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: xrCore-check-arm64
+          path: android/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
