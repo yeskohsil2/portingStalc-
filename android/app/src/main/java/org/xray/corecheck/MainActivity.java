@@ -101,10 +101,11 @@ public final class MainActivity extends Activity {
     private static String report(File file) {
         int status = checkCore(file.getAbsolutePath());
         if (status < 0) return "xrCore · JNI ERROR";
-        String checks = "xrCore 0.7 · ARM64 PASS\nCRC32 " + ((status & 1) != 0 ? "PASS" : "FAIL")
+        String checks = "xrCore 0.8 · ARM64 PASS\nCRC32 " + ((status & 1) != 0 ? "PASS" : "FAIL")
                 + "\nxrMemory " + ((status & 16) != 0 ? "PASS" : "FAIL")
                 + "\nshared_str " + ((status & 32) != 0 ? "PASS" : "FAIL")
                 + "\nThreads + timer " + ((status & 64) != 0 ? "PASS" : "FAIL")
+                + "\nDB self-test " + ((status & 128) != 0 ? "PASS" : "FAIL")
                 + "\nFile log " + ((status & 10) == 10 ? "PASS" : "FAIL")
                 + "\nCallback " + ((status & 4) != 0 ? "PASS" : "FAIL");
         if ((status & 10) != 10)

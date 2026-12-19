@@ -143,7 +143,7 @@ thread_local bool valid = false;
 
 void capture(const char* text)
 {
-    const char* expected[] = {"xrCore 0.7", "Log 100%", "ARM64"};
+    const char* expected[] = {"xrCore 0.8", "Log 100%", "ARM64"};
     valid = valid && received < 3 && std::strcmp(text, expected[received]) == 0;
     ++received;
 }
@@ -161,7 +161,7 @@ int checkCoreStatus(std::FILE* file)
     valid = true;
     xrSetLogStream(file);
     SetLogCB(capture);
-    Log("xrCore", "0.7");
+    Log("xrCore", "0.8");
     const bool first = xrLastLogSucceeded();
     Msg("Log %d%%\nARM64", 100);
     xrSetLogStream(nullptr);
@@ -171,7 +171,7 @@ int checkCoreStatus(std::FILE* file)
     if (valid && received == 3)
         result |= 4;
     if (file) {
-        constexpr char expected[] = "xrCore 0.7\nLog 100%\nARM64\n";
+        constexpr char expected[] = "xrCore 0.8\nLog 100%\nARM64\n";
         char actual[sizeof(expected)]{};
         const bool matches = !std::ferror(file) && std::fseek(file, 0, SEEK_SET) == 0
             && std::fread(actual, 1, sizeof(actual), file) == sizeof(expected) - 1
@@ -198,7 +198,50 @@ static int read_prefix(int fd)
     return n < 0 ? -errno : static_cast<int>(n);
 }
 
+#include "../../xrCore/archive_portable.h"
+#include <cstdlib>
+#include <fcntl.h>
+
+// Two aliases, LZO1X payload "abcd" repeated 32 times. Table packed with LzHuf.cpp.
+static bool check_archive(const char* base)
+{
+    u8 fixture[] = {
+        0, 0, 0, 0, 12, 0, 0, 0, 21, 97, 98, 99, 100, 32, 91, 12, 0, 17, 0, 0,
+        1, 0, 0, 128, 58, 0, 0, 0, 67, 0, 0, 0, 213, 99, 3, 49, 48, 97, 204, 70,
+        0, 244, 230, 250, 143, 183, 195, 218, 1, 115, 232, 249, 125, 127, 31, 29,
+        228, 104, 3, 41, 126, 21, 214, 203, 7, 249, 253, 190, 215, 75, 171, 211,
+        183, 239, 130, 255, 238, 44, 255, 59, 174, 199, 131, 201, 98, 34
+    };
+    char path[1024];
+    const int n = std::snprintf(path, sizeof(path), "%s.XXXXXX", base);
+    if (n < 0 || static_cast<size_t>(n) >= sizeof(path)) return false;
+    const int fd = mkstemp(path);
+    if (fd < 0) return false;
+    bool valid = unlink(path) == 0 && write(fd, fixture, sizeof(fixture)) == sizeof(fixture);
+    const auto r = xrdb::inspect(fd);
+    valid = valid && r.error == xrdb::ok && r.files == 2 && r.compressed == 2 &&
+            r.verified == 1 && r.system;
+    fixture[9] ^= 1;
+    valid = valid && pwrite(fd, fixture + 9, 1, 9) == 1 && xrdb::inspect(fd).error == xrdb::checksum;
+    fixture[15] = 255;
+    valid = valid && pwrite(fd, fixture + 15, 1, 15) == 1 && xrdb::inspect(fd).error == xrdb::payload;
+    valid = valid && ftruncate(fd, sizeof(fixture) - 1) == 0 &&
+            xrdb::inspect(fd).error == xrdb::structure;
+    return close(fd) == 0 && valid;
+}
+
 #ifdef __ANDROID__
+extern "C" JNIEXPORT jintArray JNICALL
+Java_org_xray_corecheck_GameFolder_inspectArchive(JNIEnv* env, jclass, jint fd)
+{
+    const auto r = xrdb::inspect(fd);
+    const jint values[] = {r.error, r.files, r.compressed, r.verified, r.system};
+    jintArray result = env->NewIntArray(5);
+    if (!result || env->ExceptionCheck()) return nullptr;
+    env->SetIntArrayRegion(result, 0, 5, values);
+    return env->ExceptionCheck() ? nullptr : result;
+}
+
 extern "C" JNIEXPORT jint JNICALL
 Java_org_xray_corecheck_GameFolder_readPrefix(JNIEnv*, jclass, jint fd)
 {
@@ -214,8 +257,9 @@ Java_org_xray_corecheck_MainActivity_checkCore(JNIEnv* env, jclass, jstring path
     if (!filename)
         return -1;
     std::FILE* file = std::fopen(filename, "w+b");
+    const bool archive = check_archive(filename);
     env->ReleaseStringUTFChars(path, filename);
-    return checkCoreStatus(file);
+    return checkCoreStatus(file) | (archive ? 128 : 0);
 }
 #else
 #include <atomic>
@@ -225,6 +269,7 @@ Java_org_xray_corecheck_MainActivity_checkCore(JNIEnv* env, jclass, jstring path
 
 int main()
 {
+    if (!check_archive("/tmp/xrdb")) return 10;
     if (read_prefix(-1) != -EBADF)
         return 7;
     int ends[2];
