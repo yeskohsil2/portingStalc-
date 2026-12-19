@@ -3,46 +3,51 @@ package org.xray.corecheck;
 import android.app.Activity;
 import android.os.Bundle;
 import android.view.Gravity;
+import android.widget.ScrollView;
 import android.widget.TextView;
 
-public final class MainActivity extends Activity {
-    private static native int[] checkCore(String path);
+import java.io.File;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 
-    private static String describe(int code) {
-        if (code > 0) return "PASS (" + code + ")";
-        if (code == -android.system.OsConstants.EPERM) return "EPERM (" + code + ")";
-        if (code == 0) return "UNCONFIRMED (0)";
-        return "FAIL (" + code + ")";
+public final class MainActivity extends Activity {
+    private static native int checkCore(String path);
+
+    private static String report(File file) {
+        int status = checkCore(file.getAbsolutePath());
+        if (status < 0) return "xrCore · JNI ERROR";
+        String checks = "xrCore 0.3.3 · ARM64 PASS\nCRC32 " + ((status & 1) != 0 ? "PASS" : "FAIL")
+                + "\nFile log " + ((status & 10) == 10 ? "PASS" : "FAIL")
+                + "\nCallback " + ((status & 4) != 0 ? "PASS" : "FAIL");
+        if ((status & 10) != 10)
+            return checks + "\nНе удалось записать или проверить журнал.";
+        try {
+            byte[] data = Files.readAllBytes(file.toPath());
+            return checks + "\n\nЖурнал запуска\n" + new String(data, StandardCharsets.UTF_8);
+        } catch (IOException | SecurityException error) {
+            return checks + "\nОшибка чтения журнала\n" + error.getMessage();
+        }
     }
 
     @Override
     protected void onCreate(Bundle state) {
         super.onCreate(state);
+        ScrollView scroll = new ScrollView(this);
+        scroll.setFillViewport(true);
         TextView result = new TextView(this);
         result.setGravity(Gravity.CENTER);
-        result.setTextSize(22);
+        result.setTextSize(20);
+        result.setTextIsSelectable(true);
+        scroll.addView(result);
+        setContentView(scroll);
         try {
             System.loadLibrary("xrcore_check");
-            int[] report = checkCore(new java.io.File(getFilesDir(), "xrCore-check.log").getAbsolutePath());
-            if (report == null || report.length != 5) {
-                result.setText("xrCore · JNI REPORT ERROR");
-                setContentView(result);
-                return;
-            }
-            int status = report[0];
-            String log = "Logcat INFO " + describe(report[1]);
-            if ((status & 2) == 0) {
-                log = "Logcat INFO " + report[1] + ", " + report[2] + ", " + report[3]
-                        + "\nLogcat WARN " + describe(report[4]);
-            }
-            result.setText("xrCore 0.3.2 · ARM64 PASS\nCRC32 " + ((status & 1) != 0 ? "PASS" : "FAIL")
-                    + "\nFile log " + ((status & 8) != 0 ? "PASS" : "FAIL")
-                    + "\n" + log
-                    + "\nCallback " + ((status & 4) != 0 ? "PASS" : "FAIL"));
+            File dir = getFilesDir();
+            result.setText(dir == null ? "Хранилище недоступно"
+                    : report(new File(dir, "xrCore-check.log")));
         } catch (UnsatisfiedLinkError error) {
-            android.util.Log.e("xrCore", "JNI load failed", error);
-            result.setText("xrCore · JNI ERROR");
+            result.setText("xrCore · JNI ERROR\n" + error.getMessage());
         }
-        setContentView(result);
     }
 }

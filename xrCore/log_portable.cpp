@@ -4,45 +4,34 @@
 #include <cstdio>
 #include <cstring>
 #include <mutex>
-#ifdef __ANDROID__
-#include <android/log.h>
-#endif
 
 namespace {
 std::recursive_mutex writeLock;
 std::FILE* fileStream = nullptr;
 LogCallback callback = nullptr;
 thread_local bool inCallback = false;
-thread_local int lineResult = 0;
 thread_local bool succeeded = false;
 
 bool emit(const char* line)
 {
-#ifdef __ANDROID__
-    const int level = line[0] == '!' ? ANDROID_LOG_ERROR :
-                      line[0] == '~' ? ANDROID_LOG_WARN : ANDROID_LOG_INFO;
-    const int rc = __android_log_print(level, "xrCore", "%s", line);
-    const bool ok = rc > 0;
-#else
-    const int rc = std::fprintf(stderr, "%s\n", line);
-    const bool ok = rc >= 0;
+    std::FILE* stream = fileStream;
+#ifndef __ANDROID__
+    if (!stream)
+        stream = stderr;
 #endif
-    const bool stored = fileStream && std::fprintf(fileStream, "%s\n", line) >= 0
-                        && std::fflush(fileStream) == 0;
-    lineResult = rc;
+    const bool stored = stream && std::fprintf(stream, "%s\n", line) >= 0
+                        && std::fflush(stream) == 0;
     if (callback && !inCallback) {
         struct Guard {
             Guard() { inCallback = true; }
             ~Guard() { inCallback = false; }
         } guard;
         callback(line);
-        lineResult = rc;
     }
-    return ok || stored;
+    return stored;
 }
 }
 
-int xrLastLineResult() { return lineResult; }
 bool xrLastLogSucceeded() { return succeeded; }
 
 void xrSetLogStream(std::FILE* stream)
