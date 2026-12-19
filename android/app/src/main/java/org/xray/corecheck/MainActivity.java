@@ -101,7 +101,7 @@ public final class MainActivity extends Activity {
     private static String report(File file) {
         int status = checkCore(file.getAbsolutePath());
         if (status < 0) return "xrCore · JNI ERROR";
-        String checks = "xrCore 0.9 · ARM64 PASS\nCRC32 " + ((status & 1) != 0 ? "PASS" : "FAIL")
+        String checks = "xrCore 0.10 · ARM64 PASS\nCRC32 " + ((status & 1) != 0 ? "PASS" : "FAIL")
                 + "\nxrMemory " + ((status & 16) != 0 ? "PASS" : "FAIL")
                 + "\nshared_str " + ((status & 32) != 0 ? "PASS" : "FAIL")
                 + "\nThreads + timer " + ((status & 64) != 0 ? "PASS" : "FAIL")
@@ -133,6 +133,10 @@ public final class MainActivity extends Activity {
         column.setGravity(Gravity.CENTER);
         int pad = Math.round(20 * getResources().getDisplayMetrics().density);
         column.setPadding(pad, 2 * pad, pad, 2 * pad);
+        Button play = new Button(this);
+        play.setText("Войти на блокпост · 3D");
+        play.setOnClickListener(v -> startActivity(new android.content.Intent(this, LevelActivity.class)));
+        column.addView(play);
         music = new IntroMusic(this, column);
         column.addView(result);
         folder = new GameFolder(this, column);
