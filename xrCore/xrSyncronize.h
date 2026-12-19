@@ -1,6 +1,20 @@
 #ifndef xrSyncronizeH
 #define xrSyncronizeH
 #pragma once
+#ifdef XR_PORTABLE_CORE
+#include "_types.h"
+#include <mutex>
+
+class xrCriticalSection {
+    std::recursive_mutex mutex;
+public:
+    void Enter() { mutex.lock(); }
+    void Leave() { mutex.unlock(); }
+    BOOL TryEnter() { return mutex.try_lock(); }
+    void lock() { Enter(); }
+    void unlock() { Leave(); }
+};
+#else
 
 #if 0 // def DEBUG
 #define PROFILE_CRITICAL_SECTIONS
@@ -40,4 +54,5 @@ class XRCORE_API xrCriticalSection
 	BOOL TryEnter();
 };
 
+#endif // XR_PORTABLE_CORE
 #endif // xrSyncronizeH

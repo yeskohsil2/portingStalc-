@@ -1,6 +1,23 @@
 #ifndef FTimerH
 #define FTimerH
 #pragma once
+#ifdef XR_PORTABLE_CORE
+#include "_types.h"
+#include <chrono>
+
+class CTimerBase {
+    using Clock = std::chrono::steady_clock;
+    Clock::time_point start = Clock::now();
+public:
+    void Start() { start = Clock::now(); }
+    u64 GetElapsed_ticks() const
+    {
+        return std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now() - start).count();
+    }
+    u32 GetElapsed_ms() const { return static_cast<u32>(GetElapsed_ticks() / 1000000); }
+    float GetElapsed_sec() const { return static_cast<float>(GetElapsed_ticks() / 1.0e9); }
+};
+#else
 
 class CTimer_paused;
 
@@ -253,4 +270,5 @@ class XRCORE_API CStatTimer
 	}
 };
 
+#endif // XR_PORTABLE_CORE
 #endif // FTimerH

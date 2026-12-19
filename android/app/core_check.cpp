@@ -103,13 +103,47 @@ static bool check_strings() noexcept
     }
 }
 
+#include "../../xrCore/FTimer.h"
+#include "../../xrCore/xrSyncronize.h"
+#include <thread>
+
+static bool check_sync() noexcept
+{
+    try {
+        CTimerBase timer;
+        timer.Start();
+        const auto before = timer.GetElapsed_ticks();
+        xrCriticalSection section;
+        unsigned counter = 0;
+        auto worker = [&] {
+            for (unsigned i = 0; i < 512; ++i) {
+                std::lock_guard<xrCriticalSection> guard(section);
+                ++counter;
+            }
+        };
+        {
+            std::lock_guard<xrCriticalSection> guard(section);
+            if (!section.TryEnter())
+                return false;
+            section.Leave();
+        }
+        std::thread background(worker);
+        worker();
+        background.join();
+        return counter == 1024 && timer.GetElapsed_ticks() > before
+            && timer.GetElapsed_sec() > 0;
+    } catch (...) {
+        return false;
+    }
+}
+
 namespace {
 thread_local unsigned received = 0;
 thread_local bool valid = false;
 
 void capture(const char* text)
 {
-    const char* expected[] = {"xrCore 0.5", "Log 100%", "ARM64"};
+    const char* expected[] = {"xrCore 0.6", "Log 100%", "ARM64"};
     valid = valid && received < 3 && std::strcmp(text, expected[received]) == 0;
     ++received;
 }
@@ -121,11 +155,13 @@ int checkCoreStatus(std::FILE* file)
         result |= 16;
     if (check_strings())
         result |= 32;
+    if (check_sync())
+        result |= 64;
     received = 0;
     valid = true;
     xrSetLogStream(file);
     SetLogCB(capture);
-    Log("xrCore", "0.5");
+    Log("xrCore", "0.6");
     const bool first = xrLastLogSucceeded();
     Msg("Log %d%%\nARM64", 100);
     xrSetLogStream(nullptr);
@@ -135,7 +171,7 @@ int checkCoreStatus(std::FILE* file)
     if (valid && received == 3)
         result |= 4;
     if (file) {
-        constexpr char expected[] = "xrCore 0.5\nLog 100%\nARM64\n";
+        constexpr char expected[] = "xrCore 0.6\nLog 100%\nARM64\n";
         char actual[sizeof(expected)]{};
         const bool matches = !std::ferror(file) && std::fseek(file, 0, SEEK_SET) == 0
             && std::fread(actual, 1, sizeof(actual), file) == sizeof(expected) - 1
@@ -169,9 +205,9 @@ Java_org_xray_corecheck_MainActivity_checkCore(JNIEnv* env, jclass, jstring path
 
 int main()
 {
-    if (checkCoreStatus(nullptr) != 55)
+    if (checkCoreStatus(nullptr) != 119)
         return 6;
-    if (checkCoreStatus(std::tmpfile()) != 63)
+    if (checkCoreStatus(std::tmpfile()) != 127)
         return 1;
     Log(nullptr);
     if (xrLastLogSucceeded())

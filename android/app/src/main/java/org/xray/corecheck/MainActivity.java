@@ -17,6 +17,21 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 
 public final class MainActivity extends Activity {
+    private IntroMusic music;
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        music.resume();
+    }
+
+    @Override
+    protected void onActivityResult(int request, int code, android.content.Intent data) {
+        super.onActivityResult(request, code, data);
+        if (request == IntroMusic.REQUEST && code == RESULT_OK && data != null)
+            music.select(data.getData());
+    }
+
     private Button run;
     private TextView timing;
     private ProgressBar bar;
@@ -68,6 +83,7 @@ public final class MainActivity extends Activity {
             timing.setText("Проверка остановлена");
             bar.setProgress(0);
         }
+        music.suspend();
         super.onPause();
     }
 
@@ -76,9 +92,10 @@ public final class MainActivity extends Activity {
     private static String report(File file) {
         int status = checkCore(file.getAbsolutePath());
         if (status < 0) return "xrCore · JNI ERROR";
-        String checks = "xrCore 0.5 · ARM64 PASS\nCRC32 " + ((status & 1) != 0 ? "PASS" : "FAIL")
+        String checks = "xrCore 0.6 · ARM64 PASS\nCRC32 " + ((status & 1) != 0 ? "PASS" : "FAIL")
                 + "\nxrMemory " + ((status & 16) != 0 ? "PASS" : "FAIL")
                 + "\nshared_str " + ((status & 32) != 0 ? "PASS" : "FAIL")
+                + "\nThreads + timer " + ((status & 64) != 0 ? "PASS" : "FAIL")
                 + "\nFile log " + ((status & 10) == 10 ? "PASS" : "FAIL")
                 + "\nCallback " + ((status & 4) != 0 ? "PASS" : "FAIL");
         if ((status & 10) != 10)
@@ -105,6 +122,7 @@ public final class MainActivity extends Activity {
         column.setGravity(Gravity.CENTER);
         int pad = Math.round(20 * getResources().getDisplayMetrics().density);
         column.setPadding(pad, 2 * pad, pad, 2 * pad);
+        music = new IntroMusic(this, column);
         column.addView(result);
         run = new Button(this);
         run.setText("Тест 30 FPS · 3 с");
