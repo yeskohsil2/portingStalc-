@@ -14,6 +14,7 @@ void Log(LPCSTR msg, u32 value);
 void Log(LPCSTR msg, int value);
 void Log(LPCSTR msg, float value);
 bool xrLastLogSucceeded();
+int xrLastLineResult();
 #else
 void XRCORE_API __cdecl Msg(LPCSTR format, ...);
 void XRCORE_API Log(LPCSTR msg);

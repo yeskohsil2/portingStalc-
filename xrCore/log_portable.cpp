@@ -12,6 +12,7 @@ namespace {
 std::recursive_mutex writeLock;
 LogCallback callback = nullptr;
 thread_local bool inCallback = false;
+thread_local int lineResult = 0;
 thread_local bool succeeded = false;
 
 bool emit(const char* line)
@@ -19,21 +20,26 @@ bool emit(const char* line)
 #ifdef __ANDROID__
     const int level = line[0] == '!' ? ANDROID_LOG_ERROR :
                       line[0] == '~' ? ANDROID_LOG_WARN : ANDROID_LOG_INFO;
-    const bool ok = __android_log_print(level, "xrCore", "%s", line) > 0;
+    const int rc = __android_log_print(level, "xrCore", "%s", line);
+    const bool ok = rc > 0;
 #else
-    const bool ok = std::fprintf(stderr, "%s\n", line) >= 0;
+    const int rc = std::fprintf(stderr, "%s\n", line);
+    const bool ok = rc >= 0;
 #endif
+    lineResult = rc;
     if (callback && !inCallback) {
         struct Guard {
             Guard() { inCallback = true; }
             ~Guard() { inCallback = false; }
         } guard;
         callback(line);
+        lineResult = rc;
     }
     return ok;
 }
 }
 
+int xrLastLineResult() { return lineResult; }
 bool xrLastLogSucceeded() { return succeeded; }
 
 void SetLogCB(LogCallback cb)

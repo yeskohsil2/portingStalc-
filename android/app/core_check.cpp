@@ -30,23 +30,28 @@ static bool check_crc()
 #include <cstring>
 
 namespace {
+thread_local int codes[3]{};
 thread_local unsigned received = 0;
 thread_local bool valid = false;
 
 void capture(const char* text)
 {
-    const char* expected[] = {"xrCore 0.3", "Log 100%", "ARM64"};
+    const char* expected[] = {"xrCore 0.3.1", "Log 100%", "ARM64"};
     valid = valid && received < 3 && std::strcmp(text, expected[received]) == 0;
+    if (received < 3)
+        codes[received] = xrLastLineResult();
     ++received;
 }
 
 int checkCoreStatus()
 {
     int result = check_crc() ? 1 : 0;
+    for (int& code : codes)
+        code = 0;
     received = 0;
     valid = true;
     SetLogCB(capture);
-    Log("xrCore", "0.3");
+    Log("xrCore", "0.3.1");
     const bool first = xrLastLogSucceeded();
     Msg("Log %d%%\nARM64", 100);
     if (first && xrLastLogSucceeded())
@@ -59,10 +64,21 @@ int checkCoreStatus()
 }
 
 #ifdef __ANDROID__
-extern "C" JNIEXPORT jint JNICALL
-Java_org_xray_corecheck_MainActivity_checkCore(JNIEnv*, jclass)
+extern "C" JNIEXPORT jintArray JNICALL
+Java_org_xray_corecheck_MainActivity_checkCore(JNIEnv* env, jclass)
 {
-    return checkCoreStatus();
+    const int status = checkCoreStatus();
+    int warning = 0;
+    if (!(status & 2)) {
+        Log("~ xrCore INFO delivery failed, checking WARN");
+        warning = xrLastLineResult();
+    }
+    const jint values[] = {status, codes[0], codes[1], codes[2], warning};
+    jintArray report = env->NewIntArray(5);
+    if (!report || env->ExceptionCheck())
+        return nullptr;
+    env->SetIntArrayRegion(report, 0, 5, values);
+    return env->ExceptionCheck() ? nullptr : report;
 }
 #else
 #include <atomic>
@@ -72,7 +88,7 @@ Java_org_xray_corecheck_MainActivity_checkCore(JNIEnv*, jclass)
 
 int main()
 {
-    if (checkCoreStatus() != 7)
+    if (checkCoreStatus() != 7 || codes[0] <= 0 || codes[1] <= 0 || codes[2] <= 0)
         return 1;
     Log(nullptr);
     if (xrLastLogSucceeded())
