@@ -29,13 +29,60 @@ static bool check_crc()
 #include "../../xrCore/log.h"
 #include <cstring>
 
+#include <initializer_list>
+#include "../../xrCore/xrMemory.h"
+
+static bool check_memory()
+{
+    static_assert(alignof(std::max_align_t) >= 16);
+    if (xr_malloc(0) || xr_alloc<u32>(SIZE_MAX) || xr_strdup(nullptr))
+        return false;
+    void* block = xr_realloc(nullptr, 257);
+    if (!block)
+        return false;
+    bool ok = reinterpret_cast<std::uintptr_t>(block) % 16 == 0;
+    Memory.mem_fill(block, 0xa5, 257);
+    u8 expected[257];
+    std::memset(expected, 0xa5, sizeof(expected));
+    if (void* unexpected = xr_realloc(block, SIZE_MAX)) {
+        xr_free(unexpected);
+        return false;
+    }
+    for (std::size_t size : {8193u, 257u}) {
+        void* resized = xr_realloc(block, size);
+        if (!resized) {
+            xr_free(block);
+            return false;
+        }
+        block = resized;
+        ok = ok && reinterpret_cast<std::uintptr_t>(block) % 16 == 0
+             && std::memcmp(block, expected, sizeof(expected)) == 0;
+        static_cast<u8*>(block)[size - 1] = 0xa5;
+    }
+    block = xr_realloc(block, 0);
+    if (block) {
+        xr_free(block);
+        return false;
+    }
+    u8 data[10]{};
+    Memory.mem_fill32(data + 1, 0x12345678u, 2);
+    u32 words[2]{};
+    Memory.mem_copy(words, data + 1, sizeof(words));
+    ok = ok && !data[0] && !data[9] && words[0] == 0x12345678u && words[1] == words[0];
+    char* copy = xr_strdup("xrCore");
+    ok = ok && copy && std::strcmp(copy, "xrCore") == 0;
+    xr_free(copy);
+    xr_free(copy);
+    return ok && !copy;
+}
+
 namespace {
 thread_local unsigned received = 0;
 thread_local bool valid = false;
 
 void capture(const char* text)
 {
-    const char* expected[] = {"xrCore 0.3.3", "Log 100%", "ARM64"};
+    const char* expected[] = {"xrCore 0.4", "Log 100%", "ARM64"};
     valid = valid && received < 3 && std::strcmp(text, expected[received]) == 0;
     ++received;
 }
@@ -43,11 +90,13 @@ void capture(const char* text)
 int checkCoreStatus(std::FILE* file)
 {
     int result = check_crc() ? 1 : 0;
+    if (check_memory())
+        result |= 16;
     received = 0;
     valid = true;
     xrSetLogStream(file);
     SetLogCB(capture);
-    Log("xrCore", "0.3.3");
+    Log("xrCore", "0.4");
     const bool first = xrLastLogSucceeded();
     Msg("Log %d%%\nARM64", 100);
     xrSetLogStream(nullptr);
@@ -57,7 +106,7 @@ int checkCoreStatus(std::FILE* file)
     if (valid && received == 3)
         result |= 4;
     if (file) {
-        constexpr char expected[] = "xrCore 0.3.3\nLog 100%\nARM64\n";
+        constexpr char expected[] = "xrCore 0.4\nLog 100%\nARM64\n";
         char actual[sizeof(expected)]{};
         const bool matches = !std::ferror(file) && std::fseek(file, 0, SEEK_SET) == 0
             && std::fread(actual, 1, sizeof(actual), file) == sizeof(expected) - 1
@@ -91,9 +140,9 @@ Java_org_xray_corecheck_MainActivity_checkCore(JNIEnv* env, jclass, jstring path
 
 int main()
 {
-    if (checkCoreStatus(nullptr) != 7)
+    if (checkCoreStatus(nullptr) != 23)
         return 6;
-    if (checkCoreStatus(std::tmpfile()) != 15)
+    if (checkCoreStatus(std::tmpfile()) != 31)
         return 1;
     Log(nullptr);
     if (xrLastLogSucceeded())
@@ -113,15 +162,19 @@ int main()
         if (std::strcmp(s, "worker 42") == 0)
             ++count;
     });
+    static std::atomic<bool> memoryOk{true};
     std::vector<std::thread> workers;
     for (int i = 0; i < 4; ++i)
         workers.emplace_back([] {
-            for (int j = 0; j < 100; ++j)
+            for (int j = 0; j < 100; ++j) {
+                if (!check_memory())
+                    memoryOk = false;
                 Log("worker", 42);
+            }
         });
     for (auto& worker : workers)
         worker.join();
     SetLogCB(nullptr);
-    return count == 400 ? 0 : 5;
+    return memoryOk && count == 400 ? 0 : 5;
 }
 #endif
