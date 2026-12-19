@@ -1,7 +1,5 @@
-#ifdef XR_PORTABLE_CRC
-#include <cstdint>
-using u32 = std::uint32_t;
-using u8 = std::uint8_t;
+#ifdef XR_PORTABLE_CORE
+#include "_types.h"
 #else
 #include "stdafx.h"
 #pragma hdrstop
@@ -47,7 +45,7 @@ void crc32_init()
 
 u32 crc32(const void* P, u32 len)
 {
-#ifdef XR_PORTABLE_CRC
+#ifdef XR_PORTABLE_CORE
 	static const bool ready = (crc32_init(), true);
 	(void)ready;
 #else

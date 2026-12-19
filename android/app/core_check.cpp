@@ -1,4 +1,15 @@
-#include <cstdint>
+#include <cfloat>
+#include <cstddef>
+#include "../../xrCore/_types.h"
+
+static_assert(sizeof(s8) == 1 && sizeof(u8) == 1);
+static_assert(sizeof(s16) == 2 && sizeof(u16) == 2);
+static_assert(sizeof(s32) == 4 && sizeof(u32) == 4);
+static_assert(sizeof(s64) == 8 && sizeof(u64) == 8);
+static_assert(sizeof(f32) == 4 && sizeof(f64) == 8);
+static_assert(sizeof(BOOL) == 4 && sizeof(string_path) == 520);
+static_assert(alignof(u32) == 4 && alignof(u64) == 8);
+static_assert(sizeof(std::size_t) == 8);
 #ifdef __ANDROID__
 #include <android/log.h>
 #include <jni.h>
@@ -6,7 +17,7 @@ static_assert(sizeof(void*) == 8 && sizeof(long) == 8);
 static_assert(__BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__);
 #endif
 
-std::uint32_t crc32(const void*, std::uint32_t);
+u32 crc32(const void*, u32);
 
 static bool check_crc()
 {
@@ -22,7 +33,7 @@ Java_org_xray_corecheck_MainActivity_checkCore(JNIEnv*, jclass)
 {
     const bool ok = check_crc();
     __android_log_print(ok ? ANDROID_LOG_INFO : ANDROID_LOG_ERROR,
-                        "xrCore", "CRC32 %s", ok ? "PASS" : "FAIL");
+                        "xrCore", "ARM64 types PASS, CRC32 %s", ok ? "PASS" : "FAIL");
     return ok ? JNI_TRUE : JNI_FALSE;
 }
 #else

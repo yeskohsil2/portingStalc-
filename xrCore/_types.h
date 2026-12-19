@@ -1,6 +1,11 @@
 #ifndef TYPES_H
 #define TYPES_H
 
+#ifdef XR_PORTABLE_CORE
+#include <cstdint>
+#include <limits>
+#endif
+
 // Type defs
 typedef signed char s8;
 typedef unsigned char u8;
@@ -11,8 +16,13 @@ typedef unsigned short u16;
 typedef signed int s32;
 typedef unsigned int u32;
 
+#ifdef XR_PORTABLE_CORE
+using s64 = std::int64_t;
+using u64 = std::uint64_t;
+#else
 typedef signed __int64 s64;
 typedef unsigned __int64 u64;
+#endif
 
 typedef float f32;
 typedef double f64;
@@ -43,8 +53,12 @@ typedef pcstr LPCSTR;
 #define flt_min type_min(float)
 //#define FLT_MAX         3.402823466e+38F        /* max value */
 //#define FLT_MIN         1.175494351e-38F        /* min positive value */
+#ifndef FLT_MAX
 #define FLT_MAX flt_max
+#endif
+#ifndef FLT_MIN
 #define FLT_MIN flt_min
+#endif
 
 #define flt_zero type_zero(float)
 #define flt_eps type_epsilon(float)
@@ -64,6 +78,11 @@ typedef char string1024[1024];
 typedef char string2048[2048];
 typedef char string4096[4096];
 
+#ifdef XR_PORTABLE_CORE
+// Preserve the legacy MSVC buffer size independently of POSIX PATH_MAX.
+typedef char string_path[2 * 260];
+#else
 typedef char string_path[2 * _MAX_PATH];
+#endif
 
 #endif

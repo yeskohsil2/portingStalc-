@@ -13,7 +13,7 @@ jobs:
       - uses: actions/checkout@v4
       - name: Test xrCore CRC32 with UBSan
         run: |
-          g++ -std=c++17 -Wall -Wextra -Werror -DXR_PORTABLE_CRC=1 -fsanitize=undefined -fno-sanitize-recover=all android/app/core_check.cpp xrCore/crc32.cpp -o /tmp/check
+          g++ -std=c++17 -Wall -Wextra -Werror -DXR_PORTABLE_CORE=1 -fsanitize=undefined -fno-sanitize-recover=all android/app/core_check.cpp xrCore/crc32.cpp -o /tmp/check
           /tmp/check
       - uses: actions/setup-java@v4
         with:

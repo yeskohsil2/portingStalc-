@@ -16,7 +16,7 @@ public final class MainActivity extends Activity {
         result.setTextSize(22);
         try {
             System.loadLibrary("xrcore_check");
-            result.setText(checkCore() ? "xrCore · CRC32 PASS" : "xrCore · CRC32 FAIL");
+            result.setText(checkCore() ? "xrCore 0.2 · ARM64 PASS\nCRC32 PASS" : "xrCore · CRC32 FAIL");
         } catch (UnsatisfiedLinkError error) {
             android.util.Log.e("xrCore", "JNI load failed", error);
             result.setText("xrCore · JNI ERROR");
